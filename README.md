@@ -15,6 +15,13 @@ identischen Bedingungen verglichen werden können.
 | Parameter | 538.808 | 23,5 Mio. |
 | Trainingsbilder | ~150 pro Klasse | 2.700 pro Klasse |
 
+> **Stand des Modells:** `models/version_a_mobilenetv2.onnx` ist noch der erste
+> Trainingslauf mit den Klassen Flughafen, Wald, Stadt, Ölraffinerie, Fluss
+> (`models/labels_version_a.txt`). Der Datensatz für die oben genannte Klassenwahl ist
+> gebaut, das Modell dafür aber noch nicht trainiert. Nach dem Training in Teachable
+> Machine beide Dateien ersetzen – die Klassenliste muss zur Modellausgabe passen,
+> sonst meldet die App einen Fehler.
+
 ## Dateien
 
 ```text
@@ -150,6 +157,20 @@ pandas (BSD-3).
   `docs/vergleich.md`.
 - Auf Streamlit Community Cloud ist das Dateisystem flüchtig: gespeichertes Feedback
   geht bei einem Redeploy verloren. Vorher als ZIP sichern.
+
+## Veröffentlichen (Streamlit Community Cloud)
+
+1. Repository ist privat – Streamlit Cloud braucht Lesezugriff: beim Anlegen der App
+   „GitHub-Konto verbinden" und diesem Repository Zugriff geben.
+2. Auf https://share.streamlit.io „New app" → Repository, Branch `main`, Main file
+   `app.py`.
+3. Python-Version 3.12 wählen (in den Advanced settings), sonst schlägt die Installation
+   von `onnxruntime` fehl.
+4. Nach dem Deploy den Link ins README eintragen.
+
+Der Ordner `feedback/` ist nicht Teil des Repositorys (siehe `.gitignore`) und auf der
+Cloud flüchtig: gespeichertes Feedback geht bei einem Redeploy verloren, vorher als ZIP
+sichern.
 
 ## Projektstatus
 
