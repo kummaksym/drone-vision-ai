@@ -67,6 +67,20 @@ LABELS_B_DE = {
 
 INPUT_SIZE_A = (224, 224)
 
+# Zuordnung Version A -> EuroSAT-Klasse (Version B). Nur diese Klassen sind im
+# Vergleich direkt auswertbar; Version B kennt zehn Klassen, Version A fünf.
+ENTSPRECHUNG = {
+    "Wald": "Forest",
+    "Wohngebiet": "Residential",
+    "Ackerland": "AnnualCrop",
+    "Industrie": "Industrial",
+    "Fluss": "River",
+    # Altbestand des ersten Modells, damit ältere Bilder weiter bewertbar bleiben:
+    "Stadt": "Residential",
+    "Ölraffinerie": "Industrial",
+    "Flughafen": "Highway",
+}
+
 
 @st.cache_resource(show_spinner="Version A (eigenes Modell) wird geladen …")
 def load_model_a():
@@ -251,6 +265,15 @@ st.markdown(
 session_a, labels_a = load_model_a()
 model_b, transform_b = load_model_b()
 
+if session_a and labels_a:
+    ausgabe_klassen = session_a.get_outputs()[0].shape[-1]
+    if isinstance(ausgabe_klassen, int) and ausgabe_klassen != len(labels_a):
+        st.error(
+            f"Version A liefert {ausgabe_klassen} Klassen, in "
+            f"models/labels_version_a.txt stehen aber {len(labels_a)}. "
+            "Beide müssen nach einem neuen Training zusammenpassen."
+        )
+
 with st.sidebar:
     st.markdown('<div class="panel-title">Modell wählen</div>', unsafe_allow_html=True)
     mode = st.radio(
@@ -380,12 +403,35 @@ for uploaded in uploads or []:
                 f'B: {b_best} ({scores["B"].max() * 100:.1f} %)</div>',
                 unsafe_allow_html=True,
             )
+
+            # Echte Klasse für das Testprotokoll: ohne sie gibt es nur Übereinstimmung,
+            # keine Trefferquote.
+            wahrheit = st.selectbox(
+                "Echte Klasse (für das Testprotokoll)",
+                ["— nicht angegeben —"] + list(ENTSPRECHUNG) + ["andere"],
+                key=f"truth_{digest}",
+            )
+            a_korrekt = b_korrekt = None
+            if wahrheit in ENTSPRECHUNG:
+                erwartet_b = ENTSPRECHUNG[wahrheit]
+                a_korrekt = a_best == wahrheit
+                b_korrekt = b_best == erwartet_b
+                st.markdown(
+                    f'<div class="small-note">Erwartet: A = {wahrheit}, B = {erwartet_b} → '
+                    f'A {"richtig" if a_korrekt else "falsch"}, '
+                    f'B {"richtig" if b_korrekt else "falsch"}</div>',
+                    unsafe_allow_html=True,
+                )
+
             comparison_rows.append({
                 "Datei": uploaded.name,
+                "Echt": wahrheit if wahrheit in ENTSPRECHUNG else "",
                 "A: Klasse": a_best,
                 "A: Konfidenz %": round(float(scores["A"].max()) * 100, 1),
+                "A: korrekt": "" if a_korrekt is None else ("ja" if a_korrekt else "nein"),
                 "B: Klasse": b_best,
                 "B: Konfidenz %": round(float(scores["B"].max()) * 100, 1),
+                "B: korrekt": "" if b_korrekt is None else ("ja" if b_korrekt else "nein"),
                 "Einig": "ja" if agree else "nein",
             })
 
@@ -406,10 +452,30 @@ if len(comparison_rows) >= 1:
         f'Ø Konfidenz B {frame["B: Konfidenz %"].mean():.1f} %</div>',
         unsafe_allow_html=True,
     )
+
+    known_a = [row for row in comparison_rows if row["A: korrekt"]]
+    known_b = [row for row in comparison_rows if row["B: korrekt"]]
+    if known_a and known_b:
+        hits_a = sum(1 for row in known_a if row["A: korrekt"] == "ja")
+        hits_b = sum(1 for row in known_b if row["B: korrekt"] == "ja")
+        st.markdown(
+            f'<div class="small-note" style="margin-top:8px;">'
+            f'Trefferquote bei {len(known_a)} Bildern mit echter Klasse: '
+            f'<b>Version A {hits_a}/{len(known_a)}</b> ({hits_a / len(known_a) * 100:.0f} %) · '
+            f'<b>Version B {hits_b}/{len(known_b)}</b> ({hits_b / len(known_b) * 100:.0f} %)</div>',
+            unsafe_allow_html=True,
+        )
+        st.download_button(
+            "Testprotokoll als CSV",
+            data=frame.to_csv(index=False).encode("utf-8"),
+            file_name=f"testprotokoll_{int(time.time())}.csv",
+            mime="text/csv",
+        )
+
     st.caption(
-        "Für die Auswertung im Projekt: Diese Tabelle als CSV sichern und in die Dokumentation "
-        "übernehmen. Die Übereinstimmung ist kein Genauigkeitsmaß – dafür braucht es Bilder mit "
-        "bekannter echter Klasse."
+        "Ohne angegebene echte Klasse lässt sich nur die Übereinstimmung der Modelle messen, "
+        "nicht die Genauigkeit. Für die Auswertung im Projekt: echte Klasse vorab notieren, "
+        "dann die Trefferquote aus dieser Tabelle übernehmen."
     )
 
 # ---------------------------------------------------------------------------

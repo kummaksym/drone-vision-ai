@@ -1,10 +1,10 @@
 """Baut Trainingsdaten fuer Version A aus OpenStreetMap und Sentinel-2.
 
-Idee: OpenStreetMap liefert die *Positionen* (wo ist ein Flughafen, wo ein Wald),
-Sentinel-2 liefert das *Bild* an dieser Position. Beides ist frei und ohne
-API-Key nutzbar, damit ist die Herkunft jedes Trainingsbildes belegbar.
+Idee: OpenStreetMap liefert die *Positionen* (wo ist ein Wald, wo eine Industrie-
+flaeche), Sentinel-2 liefert das *Bild* an dieser Position. Beides ist frei und
+ohne API-Key nutzbar, damit ist die Herkunft jedes Trainingsbildes belegbar.
 
-    python tools/build_dataset.py --klasse Flughafen --anzahl 50
+    python tools/build_dataset.py --klasse Wald --anzahl 300
 
 Ergebnis:
     dataset/<klasse>/<klasse>_0001.jpg ...
@@ -18,14 +18,15 @@ from __future__ import annotations
 
 import argparse
 import csv
-import io
 import json
 import math
 import random
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
@@ -38,34 +39,44 @@ try:
 except ImportError:  # pragma: no cover
     raise SystemExit("rasterio fehlt: pip install rasterio")
 
+# Reihenfolge = Ausweichkette. overpass-api.de sperrt nach zu vielen Anfragen
+# (Connection refused), deshalb stehen die Spiegel vorn.
 OVERPASS_URLS = [
-    "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass.osm.ch/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
 ]
 STAC_URL = "https://earth-search.aws.element84.com/v1/search"
-CHUNK_GRAD = 2.0  # Bounding-Box in 2°-Kacheln zerlegen, sonst antwortet Overpass mit 502
-USER_AGENT = "drone-vision-ai/1.0 (Schulprojekt; Kontakt: siehe Repository)"
+USER_AGENT = "drone-vision-ai/1.0 (Schulprojekt; siehe Repository)"
+CHUNK_GRAD = 1.5  # kleinere Kacheln: 2-Grad-Kacheln brauchen bei Overpass ~40 s pro Anfrage
 
-# Deutschland grob. Kleinere Box = schnellere Overpass-Antwort.
+# Deutschland grob.
 DEFAULT_BBOX = (47.20, 5.80, 55.10, 15.10)  # sued, west, nord, ost
 
-# Klassen von Version A. tag = Overpass-Filter, fenster = Kantenlaenge in Pixeln.
-#
-# Zur Klassenwahl: Sentinel-2 loest 10 m pro Pixel auf. Ein Rollfeld ist rund 45 m
-# breit, also 4-5 Pixel – grosse Verkehrsflughaefen sind gut erkennbar, kleine
-# Segelflugplaetze kaum. Genau dort entstehen die Fehler, die im Testprotokoll
-# dokumentiert werden sollten.
+# Klassen von Version A. Bewusst so gewaehlt, dass sie bei 10 m/Pixel trennbar
+# sind und in EuroSAT (Version B) eine Entsprechung haben.
 KLASSEN = {
-    "Flughafen": {"tag": '["aeroway"="aerodrome"]', "fenster": 256},
     "Wald": {"tag": '["natural"="wood"]', "fenster": 224},
-    # place=city liefert nur wenige Punkte (eine Stadt = ein Knoten).
-    # landuse=residential liefert dichte Wohnbebauung in ausreichender Zahl.
-    "Stadt": {"tag": '["landuse"="residential"]', "fenster": 224},
+    "Wohngebiet": {"tag": '["landuse"="residential"]', "fenster": 224},
+    "Ackerland": {"tag": '["landuse"="farmland"]', "fenster": 224},
+    "Industrie": {"tag": '["landuse"="industrial"]', "fenster": 224},
+    "Fluss": {"tag": '["waterway"="river"]', "fenster": 224},
+    # Nicht im Standard-Set, weil bei 10 m/Pixel kaum trennscharf:
+    "Flughafen": {"tag": '["aeroway"="aerodrome"]', "fenster": 320},
     "Oelraffinerie": {
         "tag": '["landuse"="industrial"]["industrial"~"refinery|oil"]',
         "fenster": 224,
     },
-    "Fluss": {"tag": '["waterway"="river"]', "fenster": 224},
+}
+
+# Zuordnung Version A -> EuroSAT-Klasse (Version B).
+ENTSPRECHUNG = {
+    "Wald": "Forest",
+    "Wohngebiet": "Residential",
+    "Ackerland": "AnnualCrop",
+    "Industrie": "Industrial",
+    "Fluss": "River",
 }
 
 SOURCES_CSV = Path("dataset/sources.csv")
@@ -74,6 +85,14 @@ FELDER = [
     "wolken_prozent", "pixel", "meter_pro_pixel", "lizenz_bild", "lizenz_position",
 ]
 
+_thread_local = threading.local()
+_stac_cache: dict = {}
+_stac_lock = threading.Lock()
+
+
+# ---------------------------------------------------------------------------
+# HTTP-Helfer
+# ---------------------------------------------------------------------------
 
 def http_post(url: str, payload: dict, timeout: int = 180) -> bytes:
     data = json.dumps(payload).encode("utf-8")
@@ -85,14 +104,11 @@ def http_post(url: str, payload: dict, timeout: int = 180) -> bytes:
         return response.read()
 
 
-def http_get(url: str, timeout: int = 180) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read()
-
+# ---------------------------------------------------------------------------
+# OpenStreetMap: Positionen je Klasse
+# ---------------------------------------------------------------------------
 
 def overpass_anfrage(query: str) -> list[dict]:
-    """Schickt eine Overpass-Query ab, mit Ausweich-Server bei Ueberlastung."""
     letzter_fehler = None
     for url in OVERPASS_URLS:
         for versuch in range(2):
@@ -111,37 +127,59 @@ def overpass_anfrage(query: str) -> list[dict]:
     raise RuntimeError(f"Overpass nicht erreichbar: {letzter_fehler}")
 
 
-def overpass_positionen(tag_filter: str, bbox, limit: int) -> list[dict]:
-    """Holt Positionen (Mittelpunkte) aller Objekte, die zum Filter passen.
+def overpass_positionen(tag_filter: str, bbox, limit: int, seed: int = 42) -> list[dict]:
+    """Holt Mittelpunkte aller passenden Objekte, in Kacheln parallel abgefragt.
 
-    Die Bounding-Box wird in Kacheln zerlegt: eine Deutschland-weite Query auf
-    einmal bringt den oeffentlichen Overpass-Server zuverlaessig zum Timeout.
+    Die Kacheln werden gemischt und jede liefert nur einen Anteil, damit die
+    Positionen ueber die Flaeche verteilt sind und nicht alle aus der ersten
+    Kachel kommen (sonst sind alle Waldbilder aus derselben Ecke).
     """
     sued, west, nord, ost = bbox
-    punkte: list[dict] = []
     breite = max(0.5, CHUNK_GRAD)
+    kacheln = []
     lat = sued
-    while lat < nord and len(punkte) < limit * 4:
+    while lat < nord:
         lon = west
-        while lon < ost and len(punkte) < limit * 4:
-            kachel = (lat, lon, min(lat + breite, nord), min(lon + breite, ost))
-            query = (
-                f"[out:json][timeout:120];"
-                f"nwr{tag_filter}({kachel[0]},{kachel[1]},{kachel[2]},{kachel[3]});"
-                f"out center {limit * 4};"
-            )
-            try:
-                elemente = overpass_anfrage(query)
-            except RuntimeError as fehler:
-                print(f"  Kachel {kachel} uebersprungen: {fehler}")
-                elemente = []
-            punkte.extend(_elemente_zu_punkten(elemente))
-            print(f"  Kachel {kachel[0]:.1f},{kachel[1]:.1f}: {len(elemente)} Objekte "
-                  f"(gesamt {len(punkte)})")
+        while lon < ost:
+            kacheln.append((lat, lon, min(lat + breite, nord), min(lon + breite, ost)))
             lon += breite
-            time.sleep(1.0)
         lat += breite
-    return punkte
+    random.Random(seed).shuffle(kacheln)
+
+    pro_kachel = max(10, math.ceil(limit * 4 / max(1, len(kacheln))))
+    ziel = limit * 2
+
+    def kachel_holen(kachel) -> list[dict]:
+        query = (
+            f"[out:json][timeout:90];"
+            f"nwr{tag_filter}({kachel[0]},{kachel[1]},{kachel[2]},{kachel[3]});"
+            f"out center {pro_kachel * 3};"
+        )
+        try:
+            elemente = overpass_anfrage(query)
+        except RuntimeError as fehler:
+            print(f"  Kachel {kachel} uebersprungen: {fehler}", flush=True)
+            return []
+        neue = _elemente_zu_punkten(elemente)
+        random.Random(seed).shuffle(neue)
+        print(f"  Kachel {kachel[0]:.1f},{kachel[1]:.1f}: {len(elemente)} Objekte "
+              f"→ {min(len(neue), pro_kachel)} brauchbar", flush=True)
+        return neue[:pro_kachel]
+
+    punkte: list[dict] = []
+    pool = ThreadPoolExecutor(max_workers=2)  # 2 reichen: mehr führt zu Sperren
+    try:
+        aufgaben = [pool.submit(kachel_holen, kachel) for kachel in kacheln]
+        for aufgabe in as_completed(aufgaben):
+            punkte.extend(aufgabe.result())
+            if len(punkte) >= ziel:
+                # Restliche Kacheln nicht abwarten, sonst dauert eine Klasse so
+                # lange wie die vollständige Abfrage aller Kacheln.
+                pool.shutdown(wait=False, cancel_futures=True)
+                break
+    finally:
+        pool.shutdown(wait=False)
+    return punkte[:ziel]
 
 
 def _elemente_zu_punkten(elemente: list[dict]) -> list[dict]:
@@ -156,50 +194,80 @@ def _elemente_zu_punkten(elemente: list[dict]) -> list[dict]:
     return punkte
 
 
-def szene_finden(lon: float, lat: float, max_wolken: float, cache: dict) -> dict | None:
-    """Sucht eine moeglichst wolkenarme Sentinel-2-Szene an dieser Position."""
-    schluessel = (round(lon, 1), round(lat, 1), max_wolken)
-    if schluessel in cache:
-        return cache[schluessel]
+# ---------------------------------------------------------------------------
+# Sentinel-2: Szene finden und Fenster lesen
+# ---------------------------------------------------------------------------
+
+def szene_finden(lon: float, lat: float, max_wolken: float) -> dict | None:
+    schluessel = (round(lon, 2), round(lat, 2), max_wolken)
+    with _stac_lock:
+        if schluessel in _stac_cache:
+            return _stac_cache[schluessel]
 
     delta = 0.05
     payload = {
         "collections": ["sentinel-2-l2a"],
         "bbox": [lon - delta, lat - delta, lon + delta, lat + delta],
-        "limit": 20,
+        "limit": 10,
         "query": {"eo:cloud_cover": {"lt": max_wolken}},
         "sortby": [{"field": "properties.eo:cloud_cover", "direction": "asc"}],
     }
     try:
-        antwort = json.loads(http_post(STAC_URL, payload))
+        merkmale = json.loads(http_post(STAC_URL, payload)).get("features", [])
     except (urllib.error.URLError, TimeoutError):
-        cache[schluessel] = None
-        return None
-    merkmale = antwort.get("features", [])
-    cache[schluessel] = merkmale[0] if merkmale else None
-    return cache[schluessel]
+        merkmale = []
+    treffer = merkmale[0] if merkmale else None
+    with _stac_lock:
+        _stac_cache[schluessel] = treffer
+    return treffer
+
+
+def _datensatz(url: str):
+    """Pro Thread eine offene Verbindung pro Szene.
+
+    Ein COG zu oeffnen kostet ~1,6 s, der erste Fenster-Lesevorgang ~3,8 s;
+    danach liegen die Kacheln im Zwischenspeicher. Deshalb wird der Datensatz
+    offen gehalten statt pro Bild neu geoeffnet.
+    """
+    cache = getattr(_thread_local, "cache", None)
+    if cache is None:
+        cache = {}
+        _thread_local.cache = cache
+    if url not in cache:
+        env = rasterio.Env(
+            GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
+            CPL_VSIL_CURL_USE_HEAD="NO",
+            GDAL_HTTP_TIMEOUT="60",
+            # Ohne diese Zeile versucht GDAL, die S3-Anfragen zu signieren und
+            # scheitert mit "No valid AWS credentials found" – der Bucket ist frei.
+            AWS_NO_SIGN_REQUEST="YES",
+            VSI_CACHE="TRUE",
+            VSI_CACHE_SIZE=100_000_000,
+        )
+        env.__enter__()
+        datensatz = rasterio.open(url)
+        cache[url] = (datensatz, env)
+    return cache[url][0]
 
 
 def kachel_lesen(szene: dict, lon: float, lat: float, fenster: int) -> tuple[Image.Image, float]:
-    """Liest ein quadratisches Fenster um die Position aus dem COG der Szene."""
     url = szene["assets"]["visual"]["href"]
-    with rasterio.Env(
-        GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
-        CPL_VSIL_CURL_USE_HEAD="NO",
-        GDAL_HTTP_TIMEOUT="60",
-    ):
-        with rasterio.open(url) as daten:
-            xs, ys = warp_transform({"init": "EPSG:4326"}, daten.crs, [lon], [lat])
-            spalte, zeile = ~daten.transform * (xs[0], ys[0])
-            halb = fenster / 2
-            ausschnitt = Window(spalte - halb, zeile - halb, fenster, fenster)
-            daten_array = daten.read([1, 2, 3], window=ausschnitt)
-            meter_pro_pixel = abs(daten.transform.a)
+    daten = _datensatz(url)
+    xs, ys = warp_transform({"init": "EPSG:4326"}, daten.crs, [lon], [lat])
+    spalte, zeile = ~daten.transform * (xs[0], ys[0])
+    halb = fenster / 2
+    ausschnitt = Window(spalte - halb, zeile - halb, fenster, fenster)
+    daten_array = daten.read([1, 2, 3], window=ausschnitt)
+    meter_pro_pixel = abs(daten.transform.a)
     if daten_array.shape[1] != fenster or daten_array.shape[2] != fenster:
         raise ValueError("Fenster liegt ausserhalb der Szene")
     bild = Image.fromarray(np.transpose(daten_array, (1, 2, 0))).convert("RGB")
     return bild, meter_pro_pixel
 
+
+# ---------------------------------------------------------------------------
+# Ablauf
+# ---------------------------------------------------------------------------
 
 def entfernung_km(a, b) -> float:
     dlat = (a[0] - b[0]) * 111.0
@@ -217,6 +285,21 @@ def quelle_eintragen(zeile: dict) -> None:
         writer.writerow(zeile)
 
 
+def kandidaten_waehlen(punkte: list[dict], anzahl: int, fenster: int) -> list[dict]:
+    """Greedy: keine zwei Bilder naeher als 1,5 Fensterbreiten (sonst fast identisch)."""
+    mindestabstand_km = max(0.8, fenster * 10 / 1000 * 1.5)
+    gewaehlt: list[dict] = []
+    for punkt in punkte:
+        if len(gewaehlt) >= anzahl:
+            break
+        position = (punkt["lat"], punkt["lon"])
+        if any(entfernung_km(position, (alt["lat"], alt["lon"])) < mindestabstand_km
+               for alt in gewaehlt):
+            continue
+        gewaehlt.append(punkt)
+    return gewaehlt
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--klasse", required=True, choices=sorted(KLASSEN))
@@ -224,9 +307,9 @@ def main() -> None:
     parser.add_argument("--ausgabe", default="dataset")
     parser.add_argument("--wolken", type=float, default=5.0, help="max. Wolkenanteil in Prozent")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--tag", default=None,
-                        help="Overpass-Filter ueberschreiben, z. B. '\"aerodrome:type\"~\"international\"'")
-    parser.add_argument("--pixel", type=int, default=None, help="Kantenlaenge in Pixeln ueberschreiben")
+    parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--tag", default=None, help="Overpass-Filter ueberschreiben")
+    parser.add_argument("--pixel", type=int, default=None, help="Kantenlaenge in Pixeln")
     parser.add_argument("--bbox", default=",".join(str(v) for v in DEFAULT_BBOX),
                         help="sued,west,nord,ost")
     args = parser.parse_args()
@@ -238,58 +321,60 @@ def main() -> None:
     ziel_ordner.mkdir(parents=True, exist_ok=True)
 
     print(f"Suche Positionen fuer {args.klasse} mit Filter {tag_filter} …")
-    positionen = overpass_positionen(tag_filter, bbox, args.anzahl)
+    positionen = overpass_positionen(tag_filter, bbox, args.anzahl, args.seed)
     if not positionen:
         raise SystemExit("Keine Positionen gefunden – Filter oder Bounding-Box pruefen.")
     random.Random(args.seed).shuffle(positionen)
     print(f"{len(positionen)} Positionen gefunden.")
 
-    zwischenraum_km = fenster * 10 / 1000 * 1.5  # 1,5 Fenster Abstand, sonst ueberlappen Bilder
-    verwendet: list[tuple[float, float]] = []
-    szenen_cache: dict = {}
-    gespeichert = 0
-    vorzeichen = 1_000_000
+    kandidaten = kandidaten_waehlen(positionen, args.anzahl * 2, fenster)
+    print(f"{len(kandidaten)} Kandidaten nach Mindestabstand "
+          f"({max(0.8, fenster * 10 / 1000 * 1.5):.1f} km).")
 
-    for punkt in positionen:
-        if gespeichert >= args.anzahl:
-            break
-        position = (punkt["lat"], punkt["lon"])
-        if any(entfernung_km(position, alt) < zwischenraum_km for alt in verwendet):
-            continue
+    zwischenstand = {"gespeichert": 0, "nummer": 1_000_000}
 
-        szene = szene_finden(punkt["lon"], punkt["lat"], args.wolken, szenen_cache)
+    def holen(punkt: dict):
+        szene = szene_finden(punkt["lon"], punkt["lat"], args.wolken)
         if szene is None:
-            continue
-
+            return punkt, None, None
         try:
-            bild, meter_pro_pixel = kachel_lesen(szene, punkt["lon"], punkt["lat"], fenster)
+            bild, meter = kachel_lesen(szene, punkt["lon"], punkt["lat"], fenster)
         except Exception as fehler:
-            print(f"  übersprungen ({punkt['osm_id']}): {fehler}")
-            continue
+            return punkt, None, fehler
+        return punkt, (bild, meter, szene), None
 
-        vorzeichen += 1
-        dateiname = f"{args.klasse}_{vorzeichen:04d}.jpg"
-        bild.save(ziel_ordner / dateiname, quality=92)
-        quelle_eintragen({
-            "klasse": args.klasse,
-            "datei": str(ziel_ordner / dateiname),
-            "osm_id": punkt["osm_id"],
-            "lat": f"{punkt['lat']:.6f}",
-            "lon": f"{punkt['lon']:.6f}",
-            "szene": szene["id"],
-            "datum": szene["properties"]["datetime"][:10],
-            "wolken_prozent": f"{szene['properties']['eo:cloud_cover']:.2f}",
-            "pixel": fenster,
-            "meter_pro_pixel": f"{meter_pro_pixel:.1f}",
-            "lizenz_bild": "Copernicus Sentinel-2 L2A (frei, Quellenangabe ESA/Copernicus)",
-            "lizenz_position": "OpenStreetMap-Mitwirkende, ODbL 1.0",
-        })
-        verwendet.append(position)
-        gespeichert += 1
-        print(f"  [{gespeichert}/{args.anzahl}] {dateiname}  {szene['id']}")
-        time.sleep(0.3)  # Ruecksicht auf die oeffentlichen Dienste
+    with ThreadPoolExecutor(max_workers=args.threads) as pool:
+        aufgaben = {pool.submit(holen, punkt): punkt for punkt in kandidaten}
+        for aufgabe in as_completed(aufgaben):
+            if zwischenstand["gespeichert"] >= args.anzahl:
+                continue
+            punkt, ergebnis, fehler = aufgabe.result()
+            if ergebnis is None:
+                if fehler is not None:
+                    print(f"  übersprungen ({punkt['osm_id']}): {fehler}")
+                continue
+            bild, meter_pro_pixel, szene = ergebnis
+            zwischenstand["nummer"] += 1
+            dateiname = f"{args.klasse}_{zwischenstand['nummer']:04d}.jpg"
+            bild.save(ziel_ordner / dateiname, quality=92)
+            quelle_eintragen({
+                "klasse": args.klasse,
+                "datei": str(ziel_ordner / dateiname),
+                "osm_id": punkt["osm_id"],
+                "lat": f"{punkt['lat']:.6f}",
+                "lon": f"{punkt['lon']:.6f}",
+                "szene": szene["id"],
+                "datum": szene["properties"]["datetime"][:10],
+                "wolken_prozent": f"{szene['properties']['eo:cloud_cover']:.2f}",
+                "pixel": fenster,
+                "meter_pro_pixel": f"{meter_pro_pixel:.1f}",
+                "lizenz_bild": "Copernicus Sentinel-2 L2A (frei, Quellenangabe ESA/Copernicus)",
+                "lizenz_position": "OpenStreetMap-Mitwirkende, ODbL 1.0",
+            })
+            zwischenstand["gespeichert"] += 1
+            print(f"  [{zwischenstand['gespeichert']}/{args.anzahl}] {dateiname}  {szene['id']}")
 
-    print(f"\nFertig: {gespeichert} Bilder in {ziel_ordner}")
+    print(f"\nFertig: {zwischenstand['gespeichert']} Bilder in {ziel_ordner}")
     print(f"Quellen: {SOURCES_CSV}")
 
 

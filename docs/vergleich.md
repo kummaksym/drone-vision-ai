@@ -1,49 +1,84 @@
 # Testprotokoll: Version A gegen Version B
 
-Ziel: Beide Modelle unter fairen, dokumentierten Bedingungen vergleichen.
-Die Tabelle wird aus den Ergebnissen der App gefüllt, nicht geschätzt.
+Ziel: Beide Modelle unter fairen, dokumentierten Bedingungen vergleichen. Die Tabelle
+wird aus den Ergebnissen der App gefüllt, nicht geschätzt.
 
-## Testbedingungen (vor dem Test festlegen und nicht mehr ändern)
+## 1. Testbedingungen
+
+Vor dem Test festlegen und danach nicht mehr ändern.
 
 | Punkt | Festlegung |
 |---|---|
-| Testbilder | ____ Stück, pro Klasse gleich viele |
-| Auswahl | zufällig gezogen aus ____ , Zufallsstartwert: ____ |
-| Echte Klasse | für jedes Bild vorab notiert, dem Testenden unbekannt (Blindtest) |
-| Bildgröße | unverändert übernommen, keine manuelle Bearbeitung |
-| Modell | Version A und Version B, gleiches Bild, gleiche Sitzung |
+| Testbilder | 100 Stück, 20 pro Klasse |
+| Auswahl | zufällig aus dem Datensatz von Version A, Startwert: 42 |
+| Echte Klasse | vorab im Dateinamen notiert, dem Testenden beim Hochladen nicht bekannt |
+| Bildgröße | unverändert, keine manuelle Bearbeitung, keine Drehung |
+| Modelle | Version A und Version B, gleiches Bild, gleiche Sitzung |
 | Ausgewertet | Top-1-Vorhersage |
 | Datum | ____ |
 
-Wichtig: Die Klassenmengen unterscheiden sich (5 gegen 10). Für den Vergleich nur
-Bilder verwenden, die in beiden Schemata eine eindeutige Entsprechung haben, oder
-die Zuordnung in einer Spalte „erwartete Klasse A“ / „erwartete Klasse B“ festhalten.
+Die Testbilder sind **nicht** die Trainingsbilder von Version A. Wer mit denselben
+Bildern trainiert und testet, misst nur die Fähigkeit zum Auswendiglernen.
 
-## Ergebnistabelle
+## 2. Klassenpaare
 
-| # | Datei | echte Klasse | A: Vorhersage | A: korrekt | A: Konfidenz | B: Vorhersage | B: korrekt | B: Konfidenz |
+Nur diese fünf Paare werden verglichen. Version B kennt fünf weitere Klassen, die
+Version A nicht unterscheiden kann; Bilder dieser Klassen sind hier nicht verwendbar.
+
+| Version A | Version B (EuroSAT) |
+|---|---|
+| Wald | Forest |
+| Wohngebiet | Residential |
+| Ackerland | Annual Crop |
+| Industrie | Industrial |
+| Fluss | River |
+
+## 3. Durchführung
+
+1. Testbilder nach Klasse sortiert in Ordnern ablegen (`test/Wald/*.jpg` usw.).
+2. In der App den Modus „Vergleich A + B" wählen.
+3. Bilder klassenweise hochladen, echtes Label im Feld „Echte Klasse" auswählen.
+4. Nach jedem Durchgang „Testprotokoll als CSV" herunterladen und ablegen.
+
+## 4. Ergebnis
+
+| # | Datei | Echte Klasse | A: Vorhersage | A: korrekt | A: Konfidenz | B: Vorhersage | B: korrekt | B: Konfidenz |
 |---|---|---|---|---|---|---|---|---|
 | 1 | | | | | | | | |
 | 2 | | | | | | | | |
-| 3 | | | | | | | | |
 
-## Auswertung
+(Die vollständige Tabelle kommt aus dem CSV-Export der App.)
+
+## 5. Auswertung
 
 | Kennzahl | Version A | Version B |
 |---|---|---|
-| Trefferquote (Top-1) | | |
+| Trefferquote gesamt | | |
+| Trefferquote Wald | | |
+| Trefferquote Wohngebiet | | |
+| Trefferquote Ackerland | | |
+| Trefferquote Industrie | | |
+| Trefferquote Fluss | | |
 | Ø Konfidenz bei richtiger Antwort | | |
 | Ø Konfidenz bei falscher Antwort | | |
 | Trainingsbilder pro Klasse | | 2.700 |
 | Klassen | 5 | 10 |
-| Antwortzeit | | |
+| Parameter | 538.808 | 23,5 Mio. |
+| Antwortzeit (CPU, Ø) | | |
 
-## Typische Fehler
+## 6. Typische Verwechslungen
 
-Welche Klassen wurden verwechselt? Jeweils ein Beispielbild nennen und begründen,
-warum die Verwechslung plausibel ist (z. B. ähnliche Textur, ähnlicher Maßstab).
+Je Modell zwei Beispiele nennen, mit Datei und Begründung, warum die Verwechslung
+plausibel ist. Beispiele für erwartbare Fälle:
 
-## Fazit
+- **Ackerland ↔ Wohngebiet:** Neubaugebiete am Stadtrand haben große Grünflächen
+  zwischen den Häusern; bei 10 m sieht beides ähnlich aus.
+- **Industrie ↔ Wohngebiet:** Große Gewerbebauten mit begrünten Dächern.
+- **Fluss ↔ Ackerland:** Flüsse sind im Sommer schmal und von Ufervegetation
+  überwachsen; nach Regen führen sie Sedimente und werden braun.
+
+## 7. Fazit
 
 Kurz begründet: Welches Modell ist für welchen Zweck geeignet? Was kostet das eigene
-Modell an Genauigkeit, was gewinnt es an Kontrolle über die Klassen?
+Modell an Genauigkeit, was gewinnt es an Kontrolle über die Klassen? Wo versagt das
+eigene Modell systematisch, und liegt das an den Daten oder am Verfahren?

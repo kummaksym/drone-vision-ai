@@ -7,12 +7,13 @@ identischen Bedingungen verglichen werden können.
 | | Version A | Version B |
 |---|---|---|
 | Ansatz | eigenes Modell, selbst trainiert | vortrainiertes Modell, fremde Gewichte |
-| Training | Teachable Machine (Google) | ResNet-50, ImageNet-Vortraining, dann Fine-Tuning auf EuroSAT RGB |
+| Training | Teachable Machine (Google), lokal im Browser | ResNet-50, ImageNet-Vortraining, dann Fine-Tuning auf EuroSAT RGB |
 | Backbone | MobileNetV2 (width 0.5) | ResNet-50 |
-| Klassen | 5: Flughafen, Wald, Stadt, Ölraffinerie, Fluss | 10 Landnutzungsklassen (EuroSAT) |
+| Klassen | 5: Wald, Wohngebiet, Ackerland, Industrie, Fluss | 10 Landnutzungsklassen (EuroSAT) |
 | Eingabe | 224 × 224, Pixelwerte −1 … 1 | 224 × 224, ImageNet-Normierung |
-| Format | `models/version_a_mobilenetv2.onnx` (2,1 MB) | Hugging Face Hub, Download beim ersten Start |
+| Format | `models/version_a_mobilenetv2.onnx` (2,1 MB) | Download von Hugging Face beim ersten Start |
 | Parameter | 538.808 | 23,5 Mio. |
+| Trainingsbilder | ~150 pro Klasse | 2.700 pro Klasse |
 
 ## Dateien
 
@@ -28,38 +29,13 @@ drone-vision-ai/
 │   ├── drone_banner.png
 │   └── flecktarn.jpg                  Hintergrundbild
 ├── tools/
-│   └── build_dataset.py               Trainingsdaten aus OSM + Sentinel-2
+│   ├── build_dataset.py               Trainingsdaten aus OSM + Sentinel-2
+│   └── convert_model.py               Teachable-Machine-Export nach ONNX umwandeln
 └── docs/
-    └── vergleich.md                   Vorlage für das Testprotokoll
-```
-
-## Trainingsdaten für Version A erzeugen
-
-Die Bilder für Version A kommen aus OpenStreetMap (Positionen) und Sentinel-2
-(Bilddaten). Beides ist frei und ohne API-Key nutzbar, jedes Bild ist damit belegbar.
-
-```bash
-pip install rasterio
-python tools/build_dataset.py --klasse Wald --anzahl 300
-```
-
-| Klasse | OSM-Filter | Fenster |
-|---|---|---|
-| Flughafen | `aeroway=aerodrome` | 256 px |
-| Wald | `natural=wood` | 224 px |
-| Stadt | `landuse=residential` | 224 px |
-| Oelraffinerie | `landuse=industrial` + `industrial=refinery|oil` | 224 px |
-| Fluss | `waterway=river` | 224 px |
-
-Ergebnis: `dataset/<klasse>/*.jpg` plus `dataset/sources.csv` mit OSM-ID, Koordinaten,
-Sentinel-2-Szene, Aufnahmedatum, Wolkenanteil, Auflösung und Lizenz je Bild.
-Diese Tabelle gehört in die Dokumentation.
-
-Filter und Fenstergröße lassen sich überschreiben, um Klassen zu schärfen:
-
-```bash
-python tools/build_dataset.py --klasse Flughafen --anzahl 100 \
-  --tag '["aerodrome:type"~"international|regional"]' --pixel 320
+    ├── konzept.md                     Problem, Idee, Zielgruppe, Grenzen
+    ├── design.md                      Persona, Bedürfnisse, Designentscheidungen
+    ├── dokumentation.md               Umsetzung, Schwierigkeiten, Reflexion KI-Einsatz
+    └── vergleich.md                   Testprotokoll für den Modellvergleich
 ```
 
 ## Lokal starten
@@ -85,22 +61,65 @@ danach liegen die Gewichte im Cache (`~/.cache/huggingface`).
 2. Ein oder mehrere Bilder hochladen.
 3. Ergebnis prüfen und mit **Bestätigen** oder **Korrektur speichern** bewerten.
 4. Im Vergleichsmodus erscheint unter den Ergebnissen eine Tabelle mit beiden
-   Vorhersagen, Konfidenzen und der Übereinstimmung.
-5. Das Feedback-Archiv lässt sich als ZIP exportieren (CSV + Bilder) und in die
-   Dokumentation übernehmen.
+   Vorhersagen, Konfidenzen und – wenn eine echte Klasse angegeben wurde – der
+   Trefferquote pro Modell. Die Tabelle lässt sich als CSV sichern.
+5. Das Feedback-Archiv lässt sich als ZIP exportieren (CSV + Bilder).
+
+## Trainingsdaten für Version A erzeugen
+
+Die Bilder für Version A kommen aus OpenStreetMap (Positionen) und Sentinel-2
+(Bilddaten). Beides ist frei und ohne API-Key nutzbar, jedes Bild ist damit belegbar.
+
+```bash
+pip install -r requirements.txt
+python tools/build_dataset.py --klasse Wald --anzahl 150
+```
+
+| Klasse | OSM-Filter | Fenster |
+|---|---|---|
+| Wald | `natural=wood` | 224 px |
+| Wohngebiet | `landuse=residential` | 224 px |
+| Ackerland | `landuse=farmland` | 224 px |
+| Industrie | `landuse=industrial` | 224 px |
+| Fluss | `waterway=river` | 224 px |
+
+Ergebnis: `dataset/<klasse>/*.jpg` plus `dataset/sources.csv` mit OSM-ID, Koordinaten,
+Sentinel-2-Szene, Aufnahmedatum, Wolkenanteil, Auflösung und Lizenz je Bild. Diese
+Tabelle gehört in die Dokumentation.
+
+Filter und Fenstergröße lassen sich überschreiben, um Klassen zu schärfen:
+
+```bash
+python tools/build_dataset.py --klasse Flughafen --anzahl 100 \
+  --tag '["aerodrome:type"~"international|regional"]' --pixel 320
+```
+
+## Version A neu trainieren und einbinden
+
+1. Bilder aus `dataset/<klasse>/` in Teachable Machine hochladen (Bildprojekt,
+   224 × 224, Normalisierung −1 … 1) und trainieren.
+2. Modell exportieren: TensorFlow → Keras (`keras_model.h5`), Labels als `labels.txt`.
+3. Beides in `models/` ablegen und umwandeln:
+
+```bash
+python3.11 -m venv .venv-tf && source .venv-tf/bin/activate
+pip install "tensorflow-cpu==2.15.1" tf2onnx "onnx==1.16.2"
+python tools/convert_model.py --h5 models/keras_model.h5
+```
+
+Das Skript prüft automatisch, ob die ONNX-Ausgabe mit der Keras-Ausgabe übereinstimmt,
+und ob die Zahl der Labels zur Zahl der Modellausgaben passt.
 
 ## Modellquellen und Lizenzen
 
 **Version A – eigenes Modell.**
-Trainiert über Teachable Machine (Google LLC) auf eigenen, selbst zusammengestellten
-Satelliten- und Drohnenaufnahmen. Export als Keras-Modell (`keras_model.h5`, Keras 2.4),
-Architektur: MobileNetV2 (width 0.5) als eingefrorener Feature-Extraktor, Global Average
-Pooling, `Dense(100, relu)`, `Dense(5, softmax)`.
+Trainiert über Teachable Machine (Google LLC), lokal im Browser auf eigenen,
+aus Sentinel-2 zusammengestellten Bildern. Export als Keras-Modell
+(`keras_model.h5`, Keras 2.4), Architektur: MobileNetV2 (width 0.5) als eingefrorener
+Feature-Extraktor, Global Average Pooling, `Dense(100, relu)`, `Dense(5, softmax)`.
 Die Gewichte sind Eigentum des Projektteams. Die ONNX-Datei wurde daraus erzeugt
-(`tf2onnx`, Opset 13) und gegen die Keras-Ausgabe geprüft: maximale Abweichung 8,7 × 10⁻¹⁰.
-
-> Hinweis zur Trainingsdatenmenge: Teachable Machine arbeitet mit wenigen hundert Bildern
-> pro Klasse. Das begrenzt die Genauigkeit – genau das ist ein Ergebnis des Vergleichs.
+(`tf2onnx`, Opset 13) und gegen die Keras-Ausgabe geprüft: maximale Abweichung
+8,7 × 10⁻¹⁰.
 
 **Version B – vortrainiertes Modell.**
 `cm93/resnet50-eurosat` auf Hugging Face: https://huggingface.co/cm93/resnet50-eurosat
@@ -108,35 +127,39 @@ Lizenz: **MIT**. ResNet-50, vortrainiert auf ImageNet-1k, fine-tuned auf EuroSAT
 (20 Epochen, AdamW, LR 3e-5, Batch 64). Quellcode des Trainings:
 https://github.com/chathumal93/EuroSat-RGB-Classifiers
 
-**Datensatz EuroSAT.**
-Helber et al., *EuroSAT: A Novel Dataset and Deep Learning Benchmark for Land Use and
-Land Cover Classification*, IEEE JSTARS 2019. 27.000 Bilder aus Sentinel-2, 10 Klassen.
-Lizenz: MIT. https://github.com/phelber/EuroSAT
+**Datensätze.**
+EuroSAT: Helber et al., 2019, 27.000 Sentinel-2-Bilder, 10 Klassen, MIT-Lizenz.
+https://github.com/phelber/EuroSAT
+Sentinel-2 L2A über Earth Search (element84 / AWS Open Data), Copernicus-Lizenz,
+Quellenangabe ESA. OpenStreetMap: Mitwirkende, ODbL 1.0.
 
-**Verwendete Bibliotheken.** Streamlit, PyTorch/torchvision (BSD), timm (Apache 2.0),
-onnxruntime (MIT), Hugging Face Hub (Apache 2.0), Pillow (MIT-CMU), pandas (BSD-3).
+**Bibliotheken.** Streamlit (Apache 2.0), PyTorch/torchvision (BSD), timm (Apache 2.0),
+onnxruntime (MIT), rasterio (BSD), Hugging Face Hub (Apache 2.0), Pillow (MIT-CMU),
+pandas (BSD-3).
 
 ## Bekannte Grenzen
 
 - **Auflösung ist die harte Grenze.** Sentinel-2 liefert 10 m pro Pixel. Große
-  Verkehrsflughäfen sind als helle Rollbahnen erkennbar, kleine Segelflugplätze nicht –
-  die Klasse „Flughafen“ ist damit nur teilweise trennscharf. Gleiches gilt für
-  Raffinerien. Klassen, die bei 10 m sauber trennbar sind: Wald, Wohnbebauung,
-  Wasser/Fluss, Ackerland, Industriefläche.
-- Version A kennt nur fünf Klassen. Ein Waldbild kann nur als eine dieser fünf Klassen
-  ausgegeben werden – auch wenn „Wald“ passt, ist die Aussage bei anderen Motiven wertlos.
-- Version A hat wenige Trainingsbilder pro Klasse, Version B 2.700 pro Klasse.
-- Die Klassenmengen überschneiden sich nur teilweise, ein direkter Genauigkeitsvergleich
-  braucht deshalb Bilder, die in beiden Klassenschemata eine eindeutige Antwort haben.
+  Verkehrsflughäfen sind als helle Rollbahnen erkennbar, kleine Segelflugplätze nicht.
+  Deshalb wurden Klassen gewählt, die bei 10 m trennscharf sind: Wald, Wohnbebauung,
+  Ackerland, Industrie, Wasser.
+- Version A kennt nur fünf Klassen. Ein Bild, das nicht in dieses Schema passt, wird
+  trotzdem einer der fünf Klassen zugeordnet.
+- Version A hat rund 150 Trainingsbilder pro Klasse, Version B 2.700.
+- Die Klassenmengen überschneiden sich nur teilweise; auswertbar sind die fünf Paare aus
+  `docs/vergleich.md`.
 - Auf Streamlit Community Cloud ist das Dateisystem flüchtig: gespeichertes Feedback
   geht bei einem Redeploy verloren. Vorher als ZIP sichern.
 
 ## Projektstatus
 
-- [x] Version A eingebunden (Teachable-Machine-Modell, 5 Klassen)
-- [x] Version B eingebunden (EuroSAT ResNet-50, 10 Klassen)
+- [x] Version A eingebunden (Teachable-Machine-Modell als ONNX)
+- [x] Version B eingebunden (EuroSAT ResNet-50)
 - [x] Umschalter und Vergleichsmodus in einer App
 - [x] Feedback-Archiv mit CSV- und ZIP-Export
-- [ ] Testprotokoll mit festen Testbildern und echter Klasse (`docs/vergleich.md`)
-- [ ] Trainingsdaten-Dokumentation für Version A (Anzahl Bilder pro Klasse, Quellen)
+- [x] Trefferquote je Modell bei angegebener echter Klasse, CSV-Export
+- [x] Trainingsdaten-Pipeline mit Quellenprotokoll
+- [x] Konzept, Design, Dokumentation, Testprotokoll
+- [ ] Version A mit dem neuen Datensatz in Teachable Machine trainieren
+- [ ] Testprotokoll mit 100 Bildern ausfüllen
 - [ ] Veröffentlichung (Streamlit Community Cloud)
