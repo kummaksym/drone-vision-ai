@@ -27,8 +27,39 @@ drone-vision-ai/
 ├── assets/
 │   ├── drone_banner.png
 │   └── flecktarn.jpg                  Hintergrundbild
+├── tools/
+│   └── build_dataset.py               Trainingsdaten aus OSM + Sentinel-2
 └── docs/
     └── vergleich.md                   Vorlage für das Testprotokoll
+```
+
+## Trainingsdaten für Version A erzeugen
+
+Die Bilder für Version A kommen aus OpenStreetMap (Positionen) und Sentinel-2
+(Bilddaten). Beides ist frei und ohne API-Key nutzbar, jedes Bild ist damit belegbar.
+
+```bash
+pip install rasterio
+python tools/build_dataset.py --klasse Wald --anzahl 300
+```
+
+| Klasse | OSM-Filter | Fenster |
+|---|---|---|
+| Flughafen | `aeroway=aerodrome` | 256 px |
+| Wald | `natural=wood` | 224 px |
+| Stadt | `landuse=residential` | 224 px |
+| Oelraffinerie | `landuse=industrial` + `industrial=refinery|oil` | 224 px |
+| Fluss | `waterway=river` | 224 px |
+
+Ergebnis: `dataset/<klasse>/*.jpg` plus `dataset/sources.csv` mit OSM-ID, Koordinaten,
+Sentinel-2-Szene, Aufnahmedatum, Wolkenanteil, Auflösung und Lizenz je Bild.
+Diese Tabelle gehört in die Dokumentation.
+
+Filter und Fenstergröße lassen sich überschreiben, um Klassen zu schärfen:
+
+```bash
+python tools/build_dataset.py --klasse Flughafen --anzahl 100 \
+  --tag '["aerodrome:type"~"international|regional"]' --pixel 320
 ```
 
 ## Lokal starten
@@ -87,6 +118,11 @@ onnxruntime (MIT), Hugging Face Hub (Apache 2.0), Pillow (MIT-CMU), pandas (BSD-
 
 ## Bekannte Grenzen
 
+- **Auflösung ist die harte Grenze.** Sentinel-2 liefert 10 m pro Pixel. Große
+  Verkehrsflughäfen sind als helle Rollbahnen erkennbar, kleine Segelflugplätze nicht –
+  die Klasse „Flughafen“ ist damit nur teilweise trennscharf. Gleiches gilt für
+  Raffinerien. Klassen, die bei 10 m sauber trennbar sind: Wald, Wohnbebauung,
+  Wasser/Fluss, Ackerland, Industriefläche.
 - Version A kennt nur fünf Klassen. Ein Waldbild kann nur als eine dieser fünf Klassen
   ausgegeben werden – auch wenn „Wald“ passt, ist die Aussage bei anderen Motiven wertlos.
 - Version A hat wenige Trainingsbilder pro Klasse, Version B 2.700 pro Klasse.
