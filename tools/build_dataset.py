@@ -66,7 +66,7 @@ KLASSEN = {
     "Industrie": {"tags": {"landuse": "industrial"}, "fenster": 224, "min_km": 1.0},
     # Achtung: waterway=river ist bei 10 m/Pixel als Linie praktisch unsichtbar.
     # natural=water liefert Seen und breite Flüsse, die die Kachel füllen.
-    "Wasser": {"tags": {"natural": "water"}, "fenster": 224, "min_km": 0.6},
+    "Wasser": {"tags": {"natural": "water"}, "fenster": 224, "min_km": 1.0},
     # Nicht im Standard-Set, weil bei 10 m/Pixel kaum trennscharf:
     "Flughafen": {"tags": {"aeroway": "aerodrome"}, "fenster": 320, "min_km": 1.5},
     "Oelraffinerie": {
@@ -340,6 +340,46 @@ def _datensatz(url: str):
     return cache[url][0]
 
 
+def plausibel(bild: Image.Image, klasse: str) -> tuple[bool, str]:
+    """Einfache Sichtprüfung der Kachel, bevor sie als Trainingsbild gilt.
+
+    Ohne diese Prüfung landen Bilder im Datensatz, die die Klasse nicht zeigen:
+    Schneeflächen im Winter, oder eine Kachel, deren Mitte außerhalb eines
+    konkaven Waldpolygons liegt.
+    """
+    array = np.asarray(bild.convert("RGB"), dtype=np.float32)
+    rot, gruen, blau = array[..., 0], array[..., 1], array[..., 2]
+
+    # Schnee: sehr hell und fast farblos
+    hell = (rot > 165) & (gruen > 165) & (blau > 165)
+    farblos = (array.max(axis=2) - array.min(axis=2)) < 25
+    schnee_anteil = float((hell & farblos).mean())
+    if schnee_anteil > 0.12:
+        return False, f"Schnee ({schnee_anteil:.0%} Fläche)"
+
+    if klasse == "Wald":
+        gruenheit = float(gruen.mean() - rot.mean())
+        if gruenheit < 4:
+            return False, f"zu wenig Vegetation (Grün minus Rot = {gruenheit:.1f})"
+
+    if klasse == "Wasser":
+        # Wasser ist dunkel und im Verhältnis zum Grün leicht blaulastig. Ein See
+        # muss ausserdem einen nennenswerten Teil der Kachel fuellen, sonst zeigt
+        # das Bild Felder mit einem Tümpel am Rand.
+        dunkel = array.mean(axis=2) < 95
+        blaulastig = blau > rot * 0.95
+        wasser_anteil = float((dunkel & blaulastig).mean())
+        if wasser_anteil < 0.30:
+            return False, f"zu wenig Wasser ({wasser_anteil:.0%} Fläche)"
+
+    if klasse == "Ackerland":
+        # Äcker sind überwiegend braun/beige oder hellgrün, nicht dunkelgrün
+        if float(gruen.mean() - rot.mean()) > 28:
+            return False, "sieht nach Wald aus"
+
+    return True, ""
+
+
 def kachel_lesen(szene: dict, lon: float, lat: float, fenster: int) -> tuple[Image.Image, float]:
     url = szene["assets"]["visual"]["href"]
     daten = _datensatz(url)
@@ -402,8 +442,8 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--tag", default=None, help="Overpass-Filter ueberschreiben")
-    parser.add_argument("--pbf", default=None,
-                        help="OSM-Extrakt (.osm.pbf) statt Overpass verwenden")
+    parser.add_argument("--pbf", default=None, nargs="+",
+                        help="Ein oder mehrere OSM-Extrakte (.osm.pbf) statt Overpass")
     parser.add_argument("--pixel", type=int, default=None, help="Kantenlaenge in Pixeln")
     parser.add_argument("--bbox", default=",".join(str(v) for v in DEFAULT_BBOX),
                         help="sued,west,nord,ost")
@@ -418,9 +458,12 @@ def main() -> None:
     if args.pbf:
         if args.tag:
             raise SystemExit("--tag funktioniert nur mit Overpass, nicht mit --pbf.")
-        positionen = pbf_positionen(args.pbf, KLASSEN[args.klasse]["tags"],
-                                    args.anzahl, args.seed,
-                                    KLASSEN[args.klasse].get("min_km", 0.0))
+        positionen = []
+        for datei in args.pbf:
+            positionen.extend(pbf_positionen(
+                datei, KLASSEN[args.klasse]["tags"], args.anzahl, args.seed,
+                KLASSEN[args.klasse].get("min_km", 0.0)))
+        random.Random(args.seed).shuffle(positionen)
     else:
         print(f"Suche Positionen fuer {args.klasse} mit Filter {tag_filter} …")
         positionen = overpass_positionen(tag_filter, bbox, args.anzahl, args.seed)
@@ -456,6 +499,10 @@ def main() -> None:
                     print(f"  übersprungen ({punkt['osm_id']}): {fehler}")
                 continue
             bild, meter_pro_pixel, szene = ergebnis
+            ok, grund = plausibel(bild, args.klasse)
+            if not ok:
+                print(f"  verworfen ({punkt['osm_id']}): {grund}")
+                continue
             zwischenstand["nummer"] += 1
             dateiname = f"{args.klasse}_{zwischenstand['nummer']:04d}.jpg"
             bild.save(ziel_ordner / dateiname, quality=92)

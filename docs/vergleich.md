@@ -3,6 +3,18 @@
 Ziel: Beide Modelle unter fairen, dokumentierten Bedingungen vergleichen. Die Tabelle
 wird aus den Ergebnissen der App gefüllt, nicht geschätzt.
 
+## 0. Bereits gemessene Werte
+
+`tools/evaluate.py` hat die Modelle auf ihren eigenen Testdaten gemessen:
+
+| | Version A | Version B |
+|---|---|---|
+| Trefferquote | 71,1 % (91/128) | 82,5 % (165/200) |
+| Testdaten | eigene Bilder, nicht im Training | EuroSAT-Testbilder |
+
+Vollständige Tabellen je Klasse: `docs/vergleich-ergebnisse.md`.
+Das Protokoll unten ist für die **Vorführung in der App** gedacht, mit eigenen Bildern.
+
 ## 1. Testbedingungen
 
 Vor dem Test festlegen und danach nicht mehr ändern.

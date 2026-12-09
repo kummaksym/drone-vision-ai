@@ -1,0 +1,135 @@
+{
+  "verfahren": "Teachable Machine (nachgebaut): MobileNetV2 alpha 0.35 eingefroren, GAP, Dense(100, relu), Dense(n, softmax), Adam, categorical CE",
+  "quelle": "googlecreativelab/teachablemachine-community, libraries/image/src/teachable-mobilenet.ts",
+  "klassen": [
+    "Wald",
+    "Wohngebiet",
+    "Ackerland",
+    "Industrie",
+    "Wasser"
+  ],
+  "bilder": {
+    "Wald": {
+      "gesamt": 96,
+      "training": 76,
+      "validierung": 20
+    },
+    "Wohngebiet": {
+      "gesamt": 200,
+      "training": 160,
+      "validierung": 40
+    },
+    "Ackerland": {
+      "gesamt": 200,
+      "training": 160,
+      "validierung": 40
+    },
+    "Industrie": {
+      "gesamt": 53,
+      "training": 42,
+      "validierung": 11
+    },
+    "Wasser": {
+      "gesamt": 81,
+      "training": 64,
+      "validierung": 17
+    }
+  },
+  "epochen": 20,
+  "lernrate": 0.0001,
+  "batch": 16,
+  "alpha": 0.35,
+  "validierungsgenauigkeit": 0.7109,
+  "verlauf": {
+    "loss": [
+      1.4242,
+      1.054,
+      0.8525,
+      0.7268,
+      0.6391,
+      0.5688,
+      0.5136,
+      0.4682,
+      0.4347,
+      0.3956,
+      0.3699,
+      0.3449,
+      0.317,
+      0.2953,
+      0.2777,
+      0.2579,
+      0.2388,
+      0.2248,
+      0.2117,
+      0.1997
+    ],
+    "accuracy": [
+      0.4841,
+      0.6215,
+      0.6892,
+      0.757,
+      0.7869,
+      0.8187,
+      0.8426,
+      0.8586,
+      0.8765,
+      0.8944,
+      0.9084,
+      0.9163,
+      0.9363,
+      0.9502,
+      0.9582,
+      0.9641,
+      0.9661,
+      0.9701,
+      0.9681,
+      0.9741
+    ],
+    "val_loss": [
+      1.2756,
+      1.0754,
+      0.9613,
+      0.8782,
+      0.8355,
+      0.8044,
+      0.7885,
+      0.78,
+      0.7668,
+      0.7553,
+      0.7552,
+      0.7568,
+      0.7536,
+      0.7512,
+      0.7598,
+      0.7464,
+      0.7519,
+      0.753,
+      0.7594,
+      0.7626
+    ],
+    "val_accuracy": [
+      0.5547,
+      0.6172,
+      0.6562,
+      0.6562,
+      0.6875,
+      0.6797,
+      0.6875,
+      0.6953,
+      0.7188,
+      0.7109,
+      0.7188,
+      0.7109,
+      0.7188,
+      0.7188,
+      0.7266,
+      0.7109,
+      0.7188,
+      0.7109,
+      0.7188,
+      0.7109
+    ]
+  },
+  "trainingszeit_sekunden": 32.5,
+  "parameter": 538813
+}

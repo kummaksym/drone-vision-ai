@@ -53,6 +53,10 @@ Selbst zusammengestellte Bilder über eine offene Pipeline:
 Ausschlusskriterien: Szenen mit mehr als 5 % Wolkenanteil; Positionen, die weniger als
 1,5 Fensterbreiten auseinanderliegen (sonst fast identische Bilder).
 
+**Umfang.** Am Ende: Wald 96, Wohngebiet 200, Ackerland 200, Industrie 53, Wasser 81
+Bilder – 630 insgesamt, aufgeteilt in 502 Training und 128 Validierung. Jede Kachel ist
+224 × 224 Pixel bei 10 m/Pixel, entspricht also 2,24 km Kantenlänge.
+
 **Warum diese Klassen und nicht Flughafen/Raffinerie.** Sentinel-2 löst 10 m pro Pixel
 auf. Ein Rollfeld ist rund 45 m breit, also vier bis fünf Pixel – große Verkehrsflughäfen
 sind erkennbar, kleine Segelflugplätze nicht. Getestet mit sechs Flugplätzen aus
@@ -82,8 +86,26 @@ breite Gewässer) füllt die Kachel.
 | Klassen von A und B nicht vergleichbar | 5 gegen 10 Klassen | Zuordnungstabelle im Code (`ENTSPRECHUNG`), nur gemeinsame Klassen auswerten |
 | Trainingsbilder komplett schwarz | Manche Szenen liegen nur im „requester pays"-Bucket von AWS; anonyme Lesezugriffe liefern dort keine Fehlermeldung, sondern Nullwerte | Nur Szenen aus dem frei zugänglichen Bucket verwenden (`href` beginnt mit `https://`) und nach dem Lesen prüfen, ob das Bild überhaupt Inhalt hat |
 | Overpass-API sperrt nach vielen Abfragen (Verbindung wird verweigert) | 42 Kacheln × 5 Klassen mit Wiederholungen | Positionen aus einem regionalen OSM-Extrakt lesen (`--pbf`), das ist lokal und ohne Ratenbegrenzung |
+| **Version B beschriftete alle Klassen falsch** | Die Klassenreihenfolge wurde alphabetisch angenommen. Das Modell nutzt laut `label_names` in seiner `config.json` aber: Forest, River, Highway, AnnualCrop, SeaLake, HerbaceousVegetation, Industrial, Residential, PermanentCrop, Pasture | Reihenfolge aus der `config.json` übernehmen, nicht aus dem Gedächtnis. Danach stieg die Trefferquote von Version B von 0 % auf 82,5 % – der Fehler steckte seit der ersten Version in der App |
+| Messung ergab 0 % für Version B | Testbilder waren 2.240 m breit, das Modell kennt nur 640 m (EuroSAT, 64 × 64 Pixel) | Jedes Modell auf seinem eigenen Maßstab messen und das im Bericht benennen |
 
-## 6. Reflexion des KI-Einsatzes
+## 6. Messergebnisse
+
+Vollständig in `docs/vergleich-ergebnisse.md`, erzeugt von `tools/evaluate.py`:
+
+| | Version A | Version B |
+|---|---|---|
+| Trefferquote | 71,1 % (91/128) | 82,5 % (165/200) |
+| Schlechteste Klasse | Wald 35 % | Wald 25 % |
+| Beste Klasse | Wohngebiet 98 % | Industrie, See, Weide 100 % |
+| Ø Konfidenz | 34,6 % | – |
+
+Auffällig: Beide Modelle haben ihre Schwäche bei **Wald**. Bei Version A liegt das an
+der Datenlage – viele Kacheln enthalten Feldflächen, weil deutsche Wälder zerschnitten
+sind. Bei Version B liegt es an der Klasse selbst: EuroSAT-Waldbilder sind sehr
+unterschiedlich belichtet, das Modell verwechselt sie mit See/Meer (dunkle Flächen).
+
+## 7. Reflexion des KI-Einsatzes
 
 Beim Programmieren wurde ein KI-Assistent verwendet. Das ist hier offen dokumentiert,
 weil die Bewertung genau das verlangt – und weil es Konsequenzen hatte, die benannt
@@ -117,7 +139,7 @@ gebaut – das ist der Punkt, an dem KI-Nutzung in einer Prüfungsleistung riska
 **Regel für dieses Projekt:** KI für Struktur und Routinearbeit, eigene Kontrolle für
 jede Zahl, die in der Dokumentation steht.
 
-## 7. Quellen
+## 8. Quellen
 
 - Teachable Machine, Google LLC: https://teachablemachine.withgoogle.com
   (Transfer Learning im Browser, Basisnetz MobileNetV2)
@@ -132,9 +154,9 @@ jede Zahl, die in der Dokumentation steht.
 - Bibliotheken: Streamlit (Apache 2.0), PyTorch (BSD), timm (Apache 2.0),
   onnxruntime (MIT), rasterio (BSD), Pillow (MIT-CMU)
 
-## 8. Offene Punkte
+## 9. Offene Punkte
 
-- Trainingsbilder pro Klasse für Version A zählen und in `docs/vergleich.md` eintragen.
-- Testprotokoll mit echten Klassen ausfüllen (mindestens 20 Bilder pro Klasse).
+- Testprotokoll mit eigenen Bildern in der App ausfüllen (die Messung aus
+  `tools/evaluate.py` ist unabhängig davon, aber die App soll es vorführen können).
 - Veröffentlichung auf Streamlit Community Cloud, Link im README.
 - Persona-Annahmen aus `docs/design.md` mit Testpersonen überprüfen.

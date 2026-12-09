@@ -1,5 +1,5 @@
-0 Flughafen
-1 Wald
-2 Stadt
-3 Ölraffinerie
-4 Fluss
+0 Wald
+1 Wohngebiet
+2 Ackerland
+3 Industrie
+4 Wasser

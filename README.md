@@ -13,14 +13,15 @@ identischen Bedingungen verglichen werden können.
 | Eingabe | 224 × 224, Pixelwerte −1 … 1 | 224 × 224, ImageNet-Normierung |
 | Format | `models/version_a_mobilenetv2.onnx` (2,1 MB) | Download von Hugging Face beim ersten Start |
 | Parameter | 538.808 | 23,5 Mio. |
-| Trainingsbilder | ~150 pro Klasse | 2.700 pro Klasse |
+| Trainingsbilder | 630 (96–200 pro Klasse) | 2.700 pro Klasse |
+| Trefferquote | **71,1 %** auf ungesehenen Bildern | **82,5 %** auf EuroSAT-Testdaten |
 
-> **Stand des Modells:** `models/version_a_mobilenetv2.onnx` ist noch der erste
-> Trainingslauf mit den Klassen Flughafen, Wald, Stadt, Ölraffinerie, Fluss
-> (`models/labels_version_a.txt`). Der Datensatz für die oben genannte Klassenwahl ist
-> gebaut, das Modell dafür aber noch nicht trainiert. Nach dem Training in Teachable
-> Machine beide Dateien ersetzen – die Klassenliste muss zur Modellausgabe passen,
-> sonst meldet die App einen Fehler.
+> **Zwei Modelle für Version A liegen im Repo:** `version_a_mobilenetv2.onnx` ist das
+> neu trainierte Modell mit den fünf Klassen oben. `version_a_tm_original.onnx` ist der
+> ursprüngliche Teachable-Machine-Export (Flughafen, Wald, Stadt, Ölraffinerie, Fluss) –
+> aufbewahrt als Referenz, nicht von der App genutzt. Die Klassenliste in
+> `labels_version_a.txt` muss immer zur Modellausgabe passen, sonst meldet die App einen
+> Fehler statt falscher Namen.
 
 ## Dateien
 
@@ -37,12 +38,15 @@ drone-vision-ai/
 │   └── flecktarn.jpg                  Hintergrundbild
 ├── tools/
 │   ├── build_dataset.py               Trainingsdaten aus OSM + Sentinel-2
+│   ├── train_version_a.py             Version A trainieren (TM-Verfahren)
+│   ├── evaluate.py                    Trefferquoten messen, Bericht erzeugen
 │   └── convert_model.py               Teachable-Machine-Export nach ONNX umwandeln
 └── docs/
     ├── konzept.md                     Problem, Idee, Zielgruppe, Grenzen
     ├── design.md                      Persona, Bedürfnisse, Designentscheidungen
     ├── dokumentation.md               Umsetzung, Schwierigkeiten, Reflexion KI-Einsatz
-    └── vergleich.md                   Testprotokoll für den Modellvergleich
+    ├── vergleich.md                   Testprotokoll für den Modellvergleich
+    └── vergleich-ergebnisse.md        Messergebnisse (von tools/evaluate.py erzeugt)
 ```
 
 ## Lokal starten
@@ -71,6 +75,22 @@ danach liegen die Gewichte im Cache (`~/.cache/huggingface`).
    Vorhersagen, Konfidenzen und – wenn eine echte Klasse angegeben wurde – der
    Trefferquote pro Modell. Die Tabelle lässt sich als CSV sichern.
 5. Das Feedback-Archiv lässt sich als ZIP exportieren (CSV + Bilder).
+
+## Ergebnisse
+
+Gemessen mit `tools/evaluate.py` (vollständige Tabellen in `docs/vergleich-ergebnisse.md`):
+
+| | Version A | Version B |
+|---|---|---|
+| Trefferquote | 71,1 % (91/128) | 82,5 % (165/200) |
+| Testdaten | eigene Bilder, beim Training nicht gesehen | EuroSAT-Testbilder |
+| Trainingsbilder | 630 | 27.000 |
+| Klassen | 5 | 10 |
+
+Beide Modelle wurden auf ihren eigenen Testdaten gemessen, nicht auf denselben Bildern.
+Version B kennt nur den EuroSAT-Maßstab (64 × 64 Pixel = 640 m), die selbst erzeugten
+Kacheln von Version A sind 2.240 m breit. Ein gemeinsamer Test würde den
+Maßstabsunterschied messen, nicht die Modellqualität.
 
 ## Trainingsdaten für Version A erzeugen
 
@@ -115,21 +135,32 @@ python tools/build_dataset.py --klasse Flughafen --anzahl 100 \
   --tag '["aerodrome:type"~"international|regional"]' --pixel 320
 ```
 
-## Version A neu trainieren und einbinden
+## Version A trainieren
 
-1. Bilder aus `dataset/<klasse>/` in Teachable Machine hochladen (Bildprojekt,
-   224 × 224, Normalisierung −1 … 1) und trainieren.
-2. Modell exportieren: TensorFlow → Keras (`keras_model.h5`), Labels als `labels.txt`.
-3. Beides in `models/` ablegen und umwandeln:
+Das Verfahren ist das von Teachable Machine, nachgebaut in PyTorch/TensorFlow, weil das
+Original im Browser läuft (Quelle: `googlecreativelab/teachablemachine-community`,
+`libraries/image/src/teachable-mobilenet.ts`):
 
 ```bash
 python3.11 -m venv .venv-tf && source .venv-tf/bin/activate
-pip install "tensorflow-cpu==2.15.1" tf2onnx "onnx==1.16.2"
-python tools/convert_model.py --h5 models/keras_model.h5
+pip install "tensorflow-cpu==2.15.1" tf2onnx "onnx==1.16.2" pillow numpy
+python tools/train_version_a.py --epochen 20
 ```
 
-Das Skript prüft automatisch, ob die ONNX-Ausgabe mit der Keras-Ausgabe übereinstimmt,
-und ob die Zahl der Labels zur Zahl der Modellausgaben passt.
+Das Skript trainiert MobileNetV2 (alpha 0.35, eingefroren) + `Dense(100, relu)` +
+`Dense(n, softmax)` mit Adam, prüft die ONNX-Konvertierung gegen die Keras-Ausgabe und
+schreibt `models/training_report.json` sowie `models/split.json` (welche Bilder zum
+Training gehörten – Grundlage für die ehrliche Messung).
+
+```bash
+python tools/evaluate.py        # Trefferquoten für A und B, schreibt den Bericht
+```
+
+Ein bereits in Teachable Machine trainiertes Modell lässt sich weiterhin übernehmen:
+
+```bash
+python tools/convert_model.py --h5 models/keras_model.h5
+```
 
 ## Modellquellen und Lizenzen
 
@@ -196,6 +227,7 @@ sichern.
 - [x] Trefferquote je Modell bei angegebener echter Klasse, CSV-Export
 - [x] Trainingsdaten-Pipeline mit Quellenprotokoll
 - [x] Konzept, Design, Dokumentation, Testprotokoll
-- [ ] Version A mit dem neuen Datensatz in Teachable Machine trainieren
-- [ ] Testprotokoll mit 100 Bildern ausfüllen
+- [x] Version A mit dem neuen Datensatz trainiert (71,1 % auf ungesehenen Bildern)
+- [x] Trefferquoten für beide Modelle gemessen (`docs/vergleich-ergebnisse.md`)
+- [ ] Testprotokoll mit eigenen Bildern in der App ausfüllen
 - [ ] Veröffentlichung (Streamlit Community Cloud)

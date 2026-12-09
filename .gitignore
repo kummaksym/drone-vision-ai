@@ -8,3 +8,5 @@ __pycache__/
 # Betriebssystem
 .DS_Store
 dataset/
+
+# Streamlit-Theme: feste Farben, damit Widgets nicht weiß aufplatzen
