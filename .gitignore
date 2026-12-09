@@ -1,0 +1,9 @@
+# Laufzeitdaten
+feedback/
+.venv/
+__pycache__/
+*.pyc
+.streamlit/secrets.toml
+
+# Betriebssystem
+.DS_Store
