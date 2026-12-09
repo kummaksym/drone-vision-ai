@@ -66,7 +66,7 @@ passende Mittel:
 - **Auflösung.** Sentinel-2 löst 10 m pro Pixel auf. Ein Auto ist damit ein Pixel, ein
   Rollfeld vier. Klassen, die von feinen Strukturen abhängen (Flughafen, Raffinerie),
   sind nur bei großen Anlagen erkennbar. Deshalb wurden die Klassen von Version A auf
-  Wald, Wohngebiet, Ackerland, Industrie und Fluss festgelegt.
+  Wald, Wohngebiet, Ackerland, Industrie und Wasser festgelegt.
 - **Keine Ortung, keine Zeit.** Die App sagt, *was* zu sehen ist, nicht *wo* oder *wann*.
 - **Fünf gegen zehn Klassen.** Version A kann nur fünf Antworten geben; ein Bild, das
   nicht in dieses Schema passt, wird trotzdem einer der fünf Klassen zugeordnet.

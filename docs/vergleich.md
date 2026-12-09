@@ -24,6 +24,8 @@ Bildern trainiert und testet, misst nur die Fähigkeit zum Auswendiglernen.
 
 Nur diese fünf Paare werden verglichen. Version B kennt fünf weitere Klassen, die
 Version A nicht unterscheiden kann; Bilder dieser Klassen sind hier nicht verwendbar.
+Bei „Wasser“ gelten für Version B beide Antworten (River und Sea Lake) als richtig, weil
+EuroSAT Flüsse und Seen trennt, Version A aber nicht.
 
 | Version A | Version B (EuroSAT) |
 |---|---|
@@ -31,7 +33,7 @@ Version A nicht unterscheiden kann; Bilder dieser Klassen sind hier nicht verwen
 | Wohngebiet | Residential |
 | Ackerland | Annual Crop |
 | Industrie | Industrial |
-| Fluss | River |
+| Wasser | River **oder** Sea Lake |
 
 ## 3. Durchführung
 
@@ -58,7 +60,7 @@ Version A nicht unterscheiden kann; Bilder dieser Klassen sind hier nicht verwen
 | Trefferquote Wohngebiet | | |
 | Trefferquote Ackerland | | |
 | Trefferquote Industrie | | |
-| Trefferquote Fluss | | |
+| Trefferquote Wasser | | |
 | Ø Konfidenz bei richtiger Antwort | | |
 | Ø Konfidenz bei falscher Antwort | | |
 | Trainingsbilder pro Klasse | | 2.700 |
@@ -74,7 +76,7 @@ plausibel ist. Beispiele für erwartbare Fälle:
 - **Ackerland ↔ Wohngebiet:** Neubaugebiete am Stadtrand haben große Grünflächen
   zwischen den Häusern; bei 10 m sieht beides ähnlich aus.
 - **Industrie ↔ Wohngebiet:** Große Gewerbebauten mit begrünten Dächern.
-- **Fluss ↔ Ackerland:** Flüsse sind im Sommer schmal und von Ufervegetation
+- **Wasser ↔ Ackerland:** Flüsse sind im Sommer schmal und von Ufervegetation
   überwachsen; nach Regen führen sie Sedimente und werden braun.
 
 ## 7. Fazit

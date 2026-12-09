@@ -57,18 +57,35 @@ DEFAULT_BBOX = (47.20, 5.80, 55.10, 15.10)  # sued, west, nord, ost
 # Klassen von Version A. Bewusst so gewaehlt, dass sie bei 10 m/Pixel trennbar
 # sind und in EuroSAT (Version B) eine Entsprechung haben.
 KLASSEN = {
-    "Wald": {"tag": '["natural"="wood"]', "fenster": 224},
-    "Wohngebiet": {"tag": '["landuse"="residential"]', "fenster": 224},
-    "Ackerland": {"tag": '["landuse"="farmland"]', "fenster": 224},
-    "Industrie": {"tag": '["landuse"="industrial"]', "fenster": 224},
-    "Fluss": {"tag": '["waterway"="river"]', "fenster": 224},
+    # min_km: kleinste Kantenlänge des Objekts (Bounding-Box). Ohne diese Grenze
+    # landet der Mittelpunkt eines kleinen Waldstücks in einer Kachel, die
+    # überwiegend aus Feldern besteht – das Bild zeigt dann nicht die Klasse.
+    "Wald": {"tags": {"natural": "wood"}, "fenster": 224, "min_km": 1.0},
+    "Wohngebiet": {"tags": {"landuse": "residential"}, "fenster": 224, "min_km": 1.5},
+    "Ackerland": {"tags": {"landuse": "farmland"}, "fenster": 224, "min_km": 1.5},
+    "Industrie": {"tags": {"landuse": "industrial"}, "fenster": 224, "min_km": 1.0},
+    # Achtung: waterway=river ist bei 10 m/Pixel als Linie praktisch unsichtbar.
+    # natural=water liefert Seen und breite Flüsse, die die Kachel füllen.
+    "Wasser": {"tags": {"natural": "water"}, "fenster": 224, "min_km": 0.6},
     # Nicht im Standard-Set, weil bei 10 m/Pixel kaum trennscharf:
-    "Flughafen": {"tag": '["aeroway"="aerodrome"]', "fenster": 320},
+    "Flughafen": {"tags": {"aeroway": "aerodrome"}, "fenster": 320, "min_km": 1.5},
     "Oelraffinerie": {
-        "tag": '["landuse"="industrial"]["industrial"~"refinery|oil"]',
+        "tags": {"landuse": "industrial", "industrial": "refinery|oil"},
         "fenster": 224,
+        "min_km": 1.0,
     },
 }
+
+
+def overpass_filter(tags: dict) -> str:
+    """Baut aus strukturierten Tags den Overpass-Filter, z. B. ["natural"="wood"]."""
+    teile = []
+    for schluessel, wert in tags.items():
+        if "|" in wert:
+            teile.append(f'["{schluessel}"~"{wert}"]')
+        else:
+            teile.append(f'["{schluessel}"="{wert}"]')
+    return "".join(teile)
 
 # Zuordnung Version A -> EuroSAT-Klasse (Version B).
 ENTSPRECHUNG = {
@@ -76,7 +93,7 @@ ENTSPRECHUNG = {
     "Wohngebiet": "Residential",
     "Ackerland": "AnnualCrop",
     "Industrie": "Industrial",
-    "Fluss": "River",
+    "Wasser": ("River", "SeaLake"),  # EuroSAT trennt Fluesse und Seen
 }
 
 SOURCES_CSV = Path("dataset/sources.csv")
@@ -182,6 +199,72 @@ def overpass_positionen(tag_filter: str, bbox, limit: int, seed: int = 42) -> li
     return punkte[:ziel]
 
 
+def pbf_positionen(pfad: str, tags: dict, limit: int, seed: int = 42,
+                   klassen_min_km: float = 0.0) -> list[dict]:
+    """Liest Positionen direkt aus einem OSM-Extrakt (Geofabrik .osm.pbf).
+
+    Robuster als Overpass: keine Ratenbegrenzung, kein fremder Server. Dafuer
+    muss die Extraktdatei vorher heruntergeladen werden (z. B. Brandenburg,
+    ~200 MB): https://download.geofabrik.de/europe/germany/
+    """
+    import re
+
+    import osmium
+
+    muster = {k: re.compile(v) if "|" in v else v for k, v in tags.items()}
+    treffer: list[dict] = []
+
+    def passt(osm_tags) -> bool:
+        for schluessel, wert in muster.items():
+            vorhanden = osm_tags.get(schluessel)
+            if vorhanden is None:
+                return False
+            if isinstance(wert, re.Pattern):
+                if not wert.search(vorhanden):
+                    return False
+            elif vorhanden != wert:
+                return False
+        return True
+
+    min_km = float(klassen_min_km)
+
+    def ausdehnung_km(punkte) -> float:
+        lats = [p.lat for p in punkte]
+        lons = [p.lon for p in punkte]
+        breite = (max(lats) - min(lats)) * 111.0
+        laenge = (max(lons) - min(lons)) * 111.0 * math.cos(math.radians(sum(lats) / len(lats)))
+        return min(breite, laenge)
+
+    class Sammler(osmium.SimpleHandler):
+        def _mitte(self, punkte, osm_id):
+            gueltig = [p for p in punkte if p is not None and p.valid()]
+            if not gueltig:
+                return
+            if min_km and ausdehnung_km(gueltig) < min_km:
+                return  # Objekt zu klein: Kachel zeigt überwiegend die Umgebung
+            lats = [p.lat for p in gueltig]
+            lons = [p.lon for p in gueltig]
+            treffer.append({
+                "osm_id": osm_id,
+                "lat": (max(lats) + min(lats)) / 2,   # Bbox-Mitte statt Knotenmittel
+                "lon": (max(lons) + min(lons)) / 2,
+            })
+
+        def node(self, n):
+            if passt(n.tags):
+                self._mitte([n.location], f"node/{n.id}")
+
+        def way(self, w):
+            if passt(w.tags):
+                self._mitte([k.location for k in w.nodes], f"way/{w.id}")
+
+    print(f"Lese {pfad} …")
+    Sammler().apply_file(pfad, locations=True)
+    print(f"  {len(treffer)} passende Objekte.")
+    random.Random(seed).shuffle(treffer)
+    return treffer  # Ausduennung nach Mindestabstand passiert in kandidaten_waehlen()
+
+
 def _elemente_zu_punkten(elemente: list[dict]) -> list[dict]:
     punkte = []
     for element in elemente:
@@ -208,7 +291,7 @@ def szene_finden(lon: float, lat: float, max_wolken: float) -> dict | None:
     payload = {
         "collections": ["sentinel-2-l2a"],
         "bbox": [lon - delta, lat - delta, lon + delta, lat + delta],
-        "limit": 10,
+        "limit": 20,
         "query": {"eo:cloud_cover": {"lt": max_wolken}},
         "sortby": [{"field": "properties.eo:cloud_cover", "direction": "asc"}],
     }
@@ -216,7 +299,14 @@ def szene_finden(lon: float, lat: float, max_wolken: float) -> dict | None:
         merkmale = json.loads(http_post(STAC_URL, payload)).get("features", [])
     except (urllib.error.URLError, TimeoutError):
         merkmale = []
-    treffer = merkmale[0] if merkmale else None
+    # Nur Szenen aus dem frei zugaenglichen Bucket. Aeltere Szenen zeigen teils
+    # auf s3://sentinel-s2-l2a (requester pays): anonyme Leseversuche liefern
+    # dort keine Fehlermeldung, sondern komplett schwarze Bilder.
+    treffer = next(
+        (m for m in merkmale
+         if str(m.get("assets", {}).get("visual", {}).get("href", "")).startswith("https://")),
+        None,
+    )
     with _stac_lock:
         _stac_cache[schluessel] = treffer
     return treffer
@@ -261,6 +351,9 @@ def kachel_lesen(szene: dict, lon: float, lat: float, fenster: int) -> tuple[Ima
     meter_pro_pixel = abs(daten.transform.a)
     if daten_array.shape[1] != fenster or daten_array.shape[2] != fenster:
         raise ValueError("Fenster liegt ausserhalb der Szene")
+    if int(daten_array.max()) == 0:
+        # Schutz gegen stilles Scheitern: leere Szene oder nicht lesbarer Bucket
+        raise ValueError("Szene liefert keine Bilddaten (schwarz)")
     bild = Image.fromarray(np.transpose(daten_array, (1, 2, 0))).convert("RGB")
     return bild, meter_pro_pixel
 
@@ -309,6 +402,8 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--tag", default=None, help="Overpass-Filter ueberschreiben")
+    parser.add_argument("--pbf", default=None,
+                        help="OSM-Extrakt (.osm.pbf) statt Overpass verwenden")
     parser.add_argument("--pixel", type=int, default=None, help="Kantenlaenge in Pixeln")
     parser.add_argument("--bbox", default=",".join(str(v) for v in DEFAULT_BBOX),
                         help="sued,west,nord,ost")
@@ -316,12 +411,19 @@ def main() -> None:
 
     bbox = tuple(float(v) for v in args.bbox.split(","))
     fenster = args.pixel or KLASSEN[args.klasse]["fenster"]
-    tag_filter = args.tag or KLASSEN[args.klasse]["tag"]
+    tag_filter = args.tag or overpass_filter(KLASSEN[args.klasse]["tags"])
     ziel_ordner = Path(args.ausgabe) / args.klasse
     ziel_ordner.mkdir(parents=True, exist_ok=True)
 
-    print(f"Suche Positionen fuer {args.klasse} mit Filter {tag_filter} …")
-    positionen = overpass_positionen(tag_filter, bbox, args.anzahl, args.seed)
+    if args.pbf:
+        if args.tag:
+            raise SystemExit("--tag funktioniert nur mit Overpass, nicht mit --pbf.")
+        positionen = pbf_positionen(args.pbf, KLASSEN[args.klasse]["tags"],
+                                    args.anzahl, args.seed,
+                                    KLASSEN[args.klasse].get("min_km", 0.0))
+    else:
+        print(f"Suche Positionen fuer {args.klasse} mit Filter {tag_filter} …")
+        positionen = overpass_positionen(tag_filter, bbox, args.anzahl, args.seed)
     if not positionen:
         raise SystemExit("Keine Positionen gefunden – Filter oder Bounding-Box pruefen.")
     random.Random(args.seed).shuffle(positionen)

@@ -43,7 +43,7 @@ Selbst zusammengestellte Bilder über eine offene Pipeline:
 
 1. **Positionen** aus OpenStreetMap über die Overpass-API. Filter je Klasse:
    `natural=wood`, `landuse=residential`, `landuse=farmland`, `landuse=industrial`,
-   `waterway=river`.
+   `natural=water`.
 2. **Bilder** aus Sentinel-2 L2A über die Earth-Search-STAC-API von element84. Gelesen
    wird nur ein Fenster von 224 × 224 Pixeln um die Position, direkt aus dem
    Cloud-Optimized-GeoTIFF (HTTP-Range-Requests, kein Download kompletter Szenen).
@@ -58,8 +58,16 @@ auf. Ein Rollfeld ist rund 45 m breit, also vier bis fünf Pixel – große Verk
 sind erkennbar, kleine Segelflugplätze nicht. Getestet mit sechs Flugplätzen aus
 Brandenburg: Die Bilder zeigen überwiegend Felder und Wald mit einem schmalen hellen
 Streifen. Eine Klasse, die nur bei großen Anlagen funktioniert, verfälscht die
-Trefferquote. Deshalb wurden Klassen gewählt, die bei 10 m trennscharf sind und in
-EuroSAT eine Entsprechung haben.
+Trefferquote. Deshalb wurden Klassen gewählt, die eine 2,2-km-Kachel überwiegend
+ausfüllen und in EuroSAT eine Entsprechung haben. Aus demselben Grund heißt die
+Wasserklasse nicht „Fluss“: Ein Fluss ist bei 10 m/Pixel eine Linie von wenigen Pixeln,
+`waterway=river` liefert praktisch keine erkennbaren Bilder. `natural=water` (Seen und
+breite Gewässer) füllt die Kachel.
+- **Mindestgröße je Objekt.** Ein Waldstück von 300 m Kantenlänge verschwindet in einer
+  2,2-km-Kachel. Jede Klasse hat deshalb eine Mindestgröße (`min_km`); kleinere Objekte
+  werden verworfen. In Brandenburg allein bleiben dadurch nur 81 Wald- und 23
+  Industriekandidaten – zu wenig, deshalb wurde der Datensatz aus dem
+  Deutschland-Extrakt gebaut.
 
 ## 5. Schwierigkeiten und Lösungen
 
@@ -72,6 +80,8 @@ EuroSAT eine Entsprechung haben.
 | Datensatz brauchte Stunden | Cloud-Optimized-GeoTIFF pro Bild neu geöffnet (1,6 s + 3,8 s erster Lesezugriff) | Datensatz pro Thread offen halten, Zwischenspeicher aktiviert |
 | Alle Trainingsbilder aus einer Region | Erste Kachel lieferte mehr Positionen als benötigt | Kacheln gemischt, anteilige Entnahme pro Kachel |
 | Klassen von A und B nicht vergleichbar | 5 gegen 10 Klassen | Zuordnungstabelle im Code (`ENTSPRECHUNG`), nur gemeinsame Klassen auswerten |
+| Trainingsbilder komplett schwarz | Manche Szenen liegen nur im „requester pays"-Bucket von AWS; anonyme Lesezugriffe liefern dort keine Fehlermeldung, sondern Nullwerte | Nur Szenen aus dem frei zugänglichen Bucket verwenden (`href` beginnt mit `https://`) und nach dem Lesen prüfen, ob das Bild überhaupt Inhalt hat |
+| Overpass-API sperrt nach vielen Abfragen (Verbindung wird verweigert) | 42 Kacheln × 5 Klassen mit Wiederholungen | Positionen aus einem regionalen OSM-Extrakt lesen (`--pbf`), das ist lokal und ohne Ratenbegrenzung |
 
 ## 6. Reflexion des KI-Einsatzes
 

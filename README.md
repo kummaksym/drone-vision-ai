@@ -9,7 +9,7 @@ identischen Bedingungen verglichen werden können.
 | Ansatz | eigenes Modell, selbst trainiert | vortrainiertes Modell, fremde Gewichte |
 | Training | Teachable Machine (Google), lokal im Browser | ResNet-50, ImageNet-Vortraining, dann Fine-Tuning auf EuroSAT RGB |
 | Backbone | MobileNetV2 (width 0.5) | ResNet-50 |
-| Klassen | 5: Wald, Wohngebiet, Ackerland, Industrie, Fluss | 10 Landnutzungsklassen (EuroSAT) |
+| Klassen | 5: Wald, Wohngebiet, Ackerland, Industrie, Wasser | 10 Landnutzungsklassen (EuroSAT) |
 | Eingabe | 224 × 224, Pixelwerte −1 … 1 | 224 × 224, ImageNet-Normierung |
 | Format | `models/version_a_mobilenetv2.onnx` (2,1 MB) | Download von Hugging Face beim ersten Start |
 | Parameter | 538.808 | 23,5 Mio. |
@@ -79,6 +79,13 @@ Die Bilder für Version A kommen aus OpenStreetMap (Positionen) und Sentinel-2
 
 ```bash
 pip install -r requirements.txt
+
+# Variante 1: Positionen aus einem OSM-Extrakt (empfohlen, keine Ratenbegrenzung)
+curl -L -o brandenburg.osm.pbf \
+  https://download.geofabrik.de/europe/germany/brandenburg/brandenburg-latest.osm.pbf
+python tools/build_dataset.py --klasse Wald --anzahl 150 --pbf brandenburg.osm.pbf
+
+# Variante 2: Positionen über die Overpass-API (kein Download, aber rate-limited)
 python tools/build_dataset.py --klasse Wald --anzahl 150
 ```
 
@@ -88,13 +95,20 @@ python tools/build_dataset.py --klasse Wald --anzahl 150
 | Wohngebiet | `landuse=residential` | 224 px |
 | Ackerland | `landuse=farmland` | 224 px |
 | Industrie | `landuse=industrial` | 224 px |
-| Fluss | `waterway=river` | 224 px |
+| Wasser | `natural=water` | 224 px |
 
 Ergebnis: `dataset/<klasse>/*.jpg` plus `dataset/sources.csv` mit OSM-ID, Koordinaten,
 Sentinel-2-Szene, Aufnahmedatum, Wolkenanteil, Auflösung und Lizenz je Bild. Diese
 Tabelle gehört in die Dokumentation.
 
-Filter und Fenstergröße lassen sich überschreiben, um Klassen zu schärfen:
+Die Extrakt-Variante ist die zuverlässige: Die öffentliche Overpass-API sperrt nach
+einigen Dutzend Abfragen die Verbindung, und die freien Ausweich-Server sind
+unzuverlässig. Ein Bundesland-Extrakt (Brandenburg ~285 MB) reicht für alle fünf
+Klassen mit einigen tausend Kandidaten.
+
+Jede Klasse hat eine Mindestgröße (`min_km`): Objekte, deren Fläche kleiner ist als die
+Bildkachel, werden verworfen, weil das Bild dann überwiegend die Umgebung zeigt. Filter
+und Fenstergröße lassen sich überschreiben:
 
 ```bash
 python tools/build_dataset.py --klasse Flughafen --anzahl 100 \
@@ -148,8 +162,9 @@ pandas (BSD-3).
 
 - **Auflösung ist die harte Grenze.** Sentinel-2 liefert 10 m pro Pixel. Große
   Verkehrsflughäfen sind als helle Rollbahnen erkennbar, kleine Segelflugplätze nicht.
-  Deshalb wurden Klassen gewählt, die bei 10 m trennscharf sind: Wald, Wohnbebauung,
-  Ackerland, Industrie, Wasser.
+  Deshalb wurden Klassen gewählt, die eine 2,2-km-Kachel überwiegend ausfüllen: Wald,
+  Wohnbebauung, Ackerland, Industrie, Wasser. Flüsse als Linien sind bei 10 m nicht
+  darstellbar, deshalb steht „Wasser“ für Seen und breite Gewässer.
 - Version A kennt nur fünf Klassen. Ein Bild, das nicht in dieses Schema passt, wird
   trotzdem einer der fünf Klassen zugeordnet.
 - Version A hat rund 150 Trainingsbilder pro Klasse, Version B 2.700.

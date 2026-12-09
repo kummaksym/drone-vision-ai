@@ -70,15 +70,16 @@ INPUT_SIZE_A = (224, 224)
 # Zuordnung Version A -> EuroSAT-Klasse (Version B). Nur diese Klassen sind im
 # Vergleich direkt auswertbar; Version B kennt zehn Klassen, Version A fünf.
 ENTSPRECHUNG = {
-    "Wald": "Forest",
-    "Wohngebiet": "Residential",
-    "Ackerland": "AnnualCrop",
-    "Industrie": "Industrial",
-    "Fluss": "River",
-    # Altbestand des ersten Modells, damit ältere Bilder weiter bewertbar bleiben:
-    "Stadt": "Residential",
-    "Ölraffinerie": "Industrial",
-    "Flughafen": "Highway",
+    "Wald": ("Forest",),
+    "Wohngebiet": ("Residential",),
+    "Ackerland": ("AnnualCrop",),
+    "Industrie": ("Industrial",),
+    # EuroSAT trennt Fluesse und Seen; beides gilt fuer "Wasser" als richtig.
+    "Wasser": ("River", "SeaLake"),
+    # Altbestand des ersten Modells, damit aeltere Bilder weiter bewertbar bleiben:
+    "Stadt": ("Residential",),
+    "Ölraffinerie": ("Industrial",),
+    "Flughafen": ("Highway",),
 }
 
 
@@ -240,6 +241,20 @@ div[data-testid="stFileUploader"]{{background:#252c22;border:1px dashed #89965d;
 .stProgress>div>div>div>div{{background-color:#a3ad73;}}
 div[data-testid="stImage"] img{{border-radius:10px;}}
 hr{{border-color:#41483a;}} footer{{visibility:hidden;}}
+/* Sidebar: eigenes dunkles Panel, sonst bleibt sie hell und der Text verschwindet */
+section[data-testid="stSidebar"]{{background:rgba(16,21,14,.97);border-right:1px solid var(--line);}}
+section[data-testid="stSidebar"] p,section[data-testid="stSidebar"] span,section[data-testid="stSidebar"] label{{color:var(--text);}}
+section[data-testid="stSidebar"] .small-note{{color:var(--muted);}}
+/* Widget-Beschriftungen waren dunkel auf dunkel */
+[data-testid="stWidgetLabel"] p{{color:var(--muted)!important;font-size:12px;letter-spacing:1.2px;}}
+.stRadio label p{{color:var(--text)!important;}}
+/* Fortschrittsbalken: Streamlit rendert blau auf weiß */
+[data-testid="stProgressBarTrack"]{{background-color:#2f3a29!important;border-radius:999px!important;}}
+[data-testid="stProgressBarTrack"] > div{{background-color:#a3ad73!important;border-radius:999px!important;}}
+/* Auswahlliste (Portal außerhalb der Seite) */
+div[data-baseweb="menu"]{{background:#1d2419!important;}}
+div[data-baseweb="menu"] li{{color:#eef0e7!important;}}
+.banner{{width:100%;max-height:250px;object-fit:cover;object-position:center;border-radius:16px;display:block;box-shadow:0 8px 25px rgba(0,0,0,.35);}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -248,7 +263,11 @@ hr{{border-color:#41483a;}} footer{{visibility:hidden;}}
 # ---------------------------------------------------------------------------
 
 if BANNER_PATH.is_file():
-    st.image(str(BANNER_PATH), use_container_width=True)
+    # als <img class="banner"> statt st.image: so lässt sich die Höhe begrenzen,
+    # sonst füllt das 2400 px breite Banner den halben Bildschirm.
+    banner_b64 = base64.b64encode(BANNER_PATH.read_bytes()).decode("utf-8")
+    st.markdown(f'<img class="banner" src="data:image/png;base64,{banner_b64}" alt="Drone Vision AI">',
+                unsafe_allow_html=True)
 
 st.markdown(
     '<div class="panel">'
@@ -415,9 +434,10 @@ for uploaded in uploads or []:
             if wahrheit in ENTSPRECHUNG:
                 erwartet_b = ENTSPRECHUNG[wahrheit]
                 a_korrekt = a_best == wahrheit
-                b_korrekt = b_best == erwartet_b
+                b_korrekt = b_best in erwartet_b
                 st.markdown(
-                    f'<div class="small-note">Erwartet: A = {wahrheit}, B = {erwartet_b} → '
+                    f'<div class="small-note">Erwartet: A = {wahrheit}, '
+                    f'B = {" oder ".join(erwartet_b)} → '
                     f'A {"richtig" if a_korrekt else "falsch"}, '
                     f'B {"richtig" if b_korrekt else "falsch"}</div>',
                     unsafe_allow_html=True,
