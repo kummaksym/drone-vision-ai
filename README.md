@@ -1,5 +1,7 @@
 # Drone Vision AI
 
+https://drone-vision-ai.streamlit.app/
+
 Zwei Bildklassifikatoren in einer Streamlit-App, gebaut für die Klausurersatzleistung
 Informatik (Q1b). Beide Modelle sind in derselben Oberfläche nutzbar, damit sie unter
 identischen Bedingungen verglichen werden können.
