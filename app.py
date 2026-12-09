@@ -287,11 +287,9 @@ footer{{visibility:hidden;}}
 
 
 def abschnitt(nummer: str, titel: str) -> None:
-    st.markdown(
-        f'<div class="section"><span class="nr">{nummer}</span>'
-        f'<span class="titel">{titel}</span><span class="linie"></span></div>',
-        unsafe_allow_html=True,
-    )
+    kennung = f'<span class="nr">{nummer}</span>' if nummer else ""
+    st.markdown(f'<div class="section">{kennung}<span class="titel">{titel}</span>'
+                f'<span class="linie"></span></div>', unsafe_allow_html=True)
 
 
 def balken_html(label: str, wert: float) -> str:
@@ -391,7 +389,7 @@ with links:
 
 vergleichszeilen = []
 
-for datei in hochgeladen or []:
+for laufnummer, datei in enumerate(hochgeladen or [], start=2):
     try:
         bild = Image.open(datei)
         bild.load()
@@ -400,7 +398,7 @@ for datei in hochgeladen or []:
         continue
 
     fingerprint = bild_hash(bild)
-    abschnitt("02", f"Ergebnis · {datei.name}")
+    abschnitt(f"{laufnummer:02d}", f"Ergebnis · {datei.name}")
 
     bild_spalte, daten_spalte = st.columns([1, 1.9], gap="medium")
     with bild_spalte:
@@ -497,7 +495,7 @@ for datei in hochgeladen or []:
 # ---------------------------------------------------------------------------
 
 if vergleichszeilen:
-    abschnitt("03", "Vergleich dieser Sitzung")
+    abschnitt(f"{2 + len(hochgeladen or []):02d}", "Vergleich dieser Sitzung")
     rahmen = pd.DataFrame(vergleichszeilen)
     st.dataframe(rahmen, use_container_width=True, hide_index=True)
     einig = sum(1 for z in vergleichszeilen if z["Einig"] == "ja")
@@ -528,7 +526,7 @@ if vergleichszeilen:
 zeilen = lade_feedback()
 
 with rechts:
-    abschnitt("04", "Archiv")
+    abschnitt("", "Archiv")
     gesamt = len(zeilen)
     bestaetigt = sum(1 for z in zeilen if z["correct"] == z["predicted"])
     st.markdown(
