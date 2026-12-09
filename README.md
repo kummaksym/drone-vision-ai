@@ -68,12 +68,10 @@ danach liegen die Gewichte im Cache (`~/.cache/huggingface`).
 
 ## Bedienung
 
-1. In der Seitenleiste ein Modell wählen: Version A, Version B oder „Vergleich A + B“.
-2. Ein oder mehrere Bilder hochladen.
-3. Ergebnis prüfen und mit **Bestätigen** oder **Korrektur speichern** bewerten.
-4. Im Vergleichsmodus erscheint unter den Ergebnissen eine Tabelle mit beiden
-   Vorhersagen, Konfidenzen und – wenn eine echte Klasse angegeben wurde – der
-   Trefferquote pro Modell. Die Tabelle lässt sich als CSV sichern.
+1. Beim Öffnen siehst du die Sentinel-2-Beispielaufnahme von Berlin und ihre Auswertung.
+2. Lade unter **Eigene Aufnahmen** ein oder mehrere Bilder hoch. Mit **Aktives Bild** wechselst du zwischen deinen Bildern und Berlin.
+3. Wähle neben dem Bild **Version A**, **Version B** oder **Vergleich**. Unter **Version A/B bewerten** kannst du die Vorhersage bestätigen oder korrigieren.
+4. Im Vergleichsmodus fasst das Sitzungsprotokoll beide Vorhersagen pro Aufnahme zusammen. Mit einer optionalen Referenzklasse berechnet die App auch die Trefferquote pro Modell. Das Protokoll lässt sich als CSV sichern.
 5. Das Feedback-Archiv lässt sich als ZIP exportieren (CSV + Bilder).
 
 ## Ergebnisse

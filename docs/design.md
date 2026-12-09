@@ -27,23 +27,17 @@ Konfidenzzahl, deren Bedeutung ihr niemand erklärt.
 | Ergebnis in Sekunden sehen | lange Ladezeiten, erst Formular ausfüllen | Bild hochladen startet die Analyse sofort |
 | Verstehen, wie sicher die Antwort ist | nur die Top-1-Klasse wird angezeigt | Top-3 mit Prozentwerten und Balken |
 | Falsche Antwort korrigieren | keine Korrekturmöglichkeit vorgesehen | „Bestätigen" / „Korrektur speichern" pro Bild |
-| Mehrere Bilder in einem Durchgang | ein Bild pro Seitenaufruf | Mehrfach-Upload, Ergebnisse untereinander |
+| Mehrere Bilder in einem Durchgang | ein Bild pro Seitenaufruf | Mehrfach-Upload, Bildauswahl und gemeinsames Sitzungsprotokoll |
 | Zwei Modelle vergleichen | zwei Anwendungen, zwei Fenster | ein Umschalter, identisches Bild für beide |
 | Nachweise für die Auswertung | Ergebnisse nur im Kopf | CSV-/ZIP-Export des Protokolls |
 
 ## 3. Designentscheidungen mit Begründung
 
-- **Dunkle Oberfläche, olivgrüne Akzente.** Die Anwendung wird meist neben
-  Satellitenbildern benutzt; ein heller Hintergrund lenkt von den Bildern ab.
-- **Zahl vor Details.** Die Klasse steht in großer Schrift, die Konfidenz darunter,
-  die Alternativen darunter. Wer nur die Antwort will, muss nicht scrollen.
-- **Modellwahl in der Seitenleiste.** Sie ist eine Einstellung, keine Aufgabe – deshalb
-  nicht im Hauptbereich.
-- **Rückmeldungen bleiben sichtbar.** Nach einer Korrektur erscheint ein Abzeichen am
-  Bild („BESTÄTIGT" bzw. „KORRIGIERT → …"), damit derselbe Upload nicht doppelt
-  bewertet wird.
-- **Grenzen werden genannt.** Der Hinweis zur Auflösung und zur flüchtigen Speicherung
-  steht in der App, nicht nur in der Dokumentation.
+- **Das Bild ist der Arbeitsplatz.** Beim Öffnen ist Berlin bereits ausgewählt und ausgewertet. Das Bild bleibt neben der Modellwahl und den Ergebnissen, auf schmalen Bildschirmen stehen die Bereiche untereinander.
+- **Flecktarn und Oliv.** Das Drohnenlogo und der Schriftzug stehen in einer eigenen Kopfzeile. Das Tarnmuster bleibt dort, damit es nicht mit den Aufnahmen und Modellwerten konkurriert.
+- **Klasse und Konfidenz zuerst.** Die führende Klasse ist hervorgehoben, darunter stehen zwei Alternativen. Die dunkle Oberfläche lässt dem Bild den größten Kontrast; helles Oliv kennzeichnet die Auswahl, die Hauptaktion und den höchsten Modellwert.
+- **Korrektur nur bei Bedarf.** Pro Modell lässt sich das Bewertungsformular öffnen. Gespeicherte Rückmeldungen stehen im Feedback-Archiv.
+- **Grenzen werden genannt.** Der Bereich „Modelle“ erklärt Konfidenz, Einfluss des Bildmaßstabs und was beim Speichern einer Bewertung im Archiv landet.
 
 ## 4. Annahmen und ihre Überprüfung
 
